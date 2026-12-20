@@ -435,6 +435,40 @@ export const perfApplyMode = (potatoMode: boolean, darkTheme?: boolean) =>
 export const perfGetMetrics = () =>
   invoke<ProcessPerfMetrics>("perf_get_metrics");
 
+export interface AppUpdateInfo {
+  currentVersion: string;
+  latestVersion: string;
+  updateAvailable: boolean;
+  releaseTitle: string;
+  releaseNotes: string;
+  releaseUrl: string;
+  publishedAt: string | null;
+  downloadUrl: string | null;
+  assetName: string | null;
+  assetSizeBytes: number | null;
+  checkError: string | null;
+}
+
+export interface UpdateProgressEvent {
+  stage: "downloading" | "installing" | "error";
+  downloadedBytes: number;
+  totalBytes: number;
+  percent: number;
+  message: string;
+}
+
+export const appCheckUpdate = (repo?: string | null) =>
+  invoke<AppUpdateInfo>("app_check_update", { repo: repo ?? null });
+
+export const appDownloadAndInstallUpdate = (downloadUrl: string, assetName?: string | null) =>
+  invoke<string>("app_download_and_install_update", {
+    downloadUrl,
+    assetName: assetName ?? null,
+  });
+
+export const openExternalUrl = (url: string) =>
+  invoke<void>("open_external_url", { url });
+
 export const lyricsGet = (
   title: string,
   artist: string,

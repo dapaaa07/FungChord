@@ -75,6 +75,7 @@ import { type RgbColor, extractDominantColor, formatMs } from "./lib/artwork";
 import {
   type AddonSourceConfig,
   type AddonTestResult,
+  type AppUpdateInfo,
   type ArtistPageResult,
   type AudioDeviceInfo,
   type AudioOutputMode,
@@ -104,7 +105,10 @@ import {
   type SpotifyPlaylist,
   type SpotifyTrack,
   type TrackProbeResult,
+  type UpdateProgressEvent,
   type YtResolvedPlayback,
+  appCheckUpdate,
+  appDownloadAndInstallUpdate,
   audioGetDsp,
   audioGetState,
   audioPause,
@@ -133,6 +137,7 @@ import {
   listAudioDevices,
   lyricsGet,
   lyricsTestProvider,
+  openExternalUrl,
   osSetMediaKeys,
   osSetTrayBehavior,
   osdLyricsToggle,
@@ -577,6 +582,18 @@ export function App() {
   const [crossBusy, setCrossBusy] = createSignal(false);
   const [crossMsg, setCrossMsg] = createSignal("");
   const [backupStatusMsg, setBackupStatusMsg] = createSignal("");
+  const [updateNotifEnabled, setUpdateNotifEnabled] = createSignal<boolean>(
+    localStorage.getItem("bitchord_update_notif") !== "0"
+  );
+  const [autoInstallUpdates, setAutoInstallUpdates] = createSignal<boolean>(
+    localStorage.getItem("bitchord_auto_install_updates") !== "0"
+  );
+  const [updateChecking, setUpdateChecking] = createSignal(false);
+  const [updateInstalling, setUpdateInstalling] = createSignal(false);
+  const [updateInfo, setUpdateInfo] = createSignal<AppUpdateInfo | null>(null);
+  const [updateProgress, setUpdateProgress] = createSignal<UpdateProgressEvent | null>(null);
+  const [updateError, setUpdateError] = createSignal("");
+  const [updateBannerDismissed, setUpdateBannerDismissed] = createSignal(false);
   const [trackContextMenu, setTrackContextMenu] =
     createSignal<TrackContextMenuState | null>(null);
   const [songInfoTrack, setSongInfoTrack] = createSignal<SearchTrackResult | null>(null);
@@ -2035,6 +2052,51 @@ export function App() {
     void pushCrossSnapshot();
   };
 
+  const installAvailableUpdate = async (info?: AppUpdateInfo | null) => {
+    const target = info ?? updateInfo();
+    if (!target?.downloadUrl || updateInstalling()) return;
+    setUpdateInstalling(true);
+    setUpdateError("");
+    setUpdateProgress({
+      stage: "downloading",
+      downloadedBytes: 0,
+      totalBytes: target.assetSizeBytes ?? 0,
+      percent: 0,
+      message: `Preparing download for v${target.latestVersion}...`,
+    });
+    try {
+      await appDownloadAndInstallUpdate(target.downloadUrl, target.assetName);
+    } catch (e) {
+      setUpdateError(String(e));
+      setUpdateInstalling(false);
+    }
+  };
+
+  const checkForUpdates = async (silentAuto = false) => {
+    if (updateChecking()) return;
+    setUpdateChecking(true);
+    if (!silentAuto) setUpdateError("");
+    try {
+      const info = await appCheckUpdate();
+      setUpdateInfo(info);
+      if (info.checkError && !silentAuto) {
+        setUpdateError(info.checkError);
+      }
+      if (info.updateAvailable) {
+        if (updateNotifEnabled()) {
+          setUpdateBannerDismissed(false);
+        }
+        if (autoInstallUpdates() && info.downloadUrl) {
+          void installAvailableUpdate(info);
+        }
+      }
+    } catch (e) {
+      if (!silentAuto) setUpdateError(String(e));
+    } finally {
+      setUpdateChecking(false);
+    }
+  };
+
   let lastPartyAppliedSeq = -1;
   let lastPartyTrackId = "";
 
@@ -2224,6 +2286,10 @@ export function App() {
       } else {
         crossControlStatus().then(setCrossStatus).catch(() => {});
       }
+
+      window.setTimeout(() => {
+        void checkForUpdates(true);
+      }, 2500);
     } catch (e) {
       setStatusError(String(e));
     }
@@ -2521,6 +2587,9 @@ export function App() {
     const unlistenCrossPromise = listen<CrossControlCommand>("cross://command", (ev) => {
       if (ev.payload) void handleCrossControlCommand(ev.payload);
     });
+    const unlistenUpdaterPromise = listen<UpdateProgressEvent>("updater://progress", (ev) => {
+      if (ev.payload) setUpdateProgress(ev.payload);
+    });
 
     onCleanup(() => {
       disposed = true;
@@ -2530,6 +2599,7 @@ export function App() {
       void unlistenPartyPromise.then((unlisten) => unlisten());
       void unlistenMediaKeyPromise.then((unlisten) => unlisten());
       void unlistenCrossPromise.then((unlisten) => unlisten());
+      void unlistenUpdaterPromise.then((unlisten) => unlisten());
     });
   });
 
@@ -7482,6 +7552,30 @@ export function App() {
                           />
                         </div>
                         <div class="kv-row">
+                          <span>Software Update Notifications (GitHub Releases)</span>
+                          <button
+                            type="button"
+                            classList={{ "settings-switch": true, on: updateNotifEnabled() }}
+                            onClick={() => {
+                              const next = !updateNotifEnabled();
+                              setUpdateNotifEnabled(next);
+                              localStorage.setItem("bitchord_update_notif", next ? "1" : "0");
+                            }}
+                          />
+                        </div>
+                        <div class="kv-row">
+                          <span>Auto-Download &amp; Install Available Updates</span>
+                          <button
+                            type="button"
+                            classList={{ "settings-switch": true, on: autoInstallUpdates() }}
+                            onClick={() => {
+                              const next = !autoInstallUpdates();
+                              setAutoInstallUpdates(next);
+                              localStorage.setItem("bitchord_auto_install_updates", next ? "1" : "0");
+                            }}
+                          />
+                        </div>
+                        <div class="kv-row">
                           <span>Windows DWM Mica Backdrop</span>
                           <strong>{potatoMode() ? "Bypassed (Potato)" : "Enabled"}</strong>
                         </div>
@@ -7925,18 +8019,128 @@ export function App() {
                       <div class="astra-card about-fungchord-card">
                         <div style={{ display: "flex", "align-items": "center", gap: "14px", "margin-bottom": "12px" }}>
                           <FungChordLogoIcon size={44} />
-                          <div>
+                          <div style={{ flex: 1 }}>
                             <h3 style={{ margin: 0 }}>FungChord Desktop</h3>
                             <div class="secondary" style={{ "font-size": "12.5px" }}>
                               Version {engineStatus()?.version ?? "0.1.0"} · Rust + Tauri v2 + SolidJS
                             </div>
                           </div>
+                          <button
+                            type="button"
+                            class="pill-btn"
+                            onClick={() =>
+                              void openExternalUrl(
+                                updateInfo()?.releaseUrl ||
+                                  "https://github.com/dapaaa07/FungChord/releases"
+                              )
+                            }
+                          >
+                            Release Page
+                          </button>
                         </div>
                         <p class="secondary" style={{ "font-size": "13px", "line-height": 1.6, margin: 0 }}>
                           FungChord is a lightweight native Windows rewrite of the open-source{" "}
                           <strong>BitChord Desktop Revived</strong> project, engineered in Rust for
                           low memory usage, compact installer size, and native WASAPI audio.
                         </p>
+                      </div>
+
+                      <div class="astra-card">
+                        <div class="shelf-header">
+                          <h3>Software Updates (GitHub Releases)</h3>
+                          <button
+                            type="button"
+                            class="pill-btn primary"
+                            disabled={updateChecking() || updateInstalling()}
+                            onClick={() => void checkForUpdates(false)}
+                          >
+                            {updateChecking() ? "Checking..." : "Check for Updates"}
+                          </button>
+                        </div>
+
+                        <div class="kv-row">
+                          <span>Update notifications (notify when a new version is released)</span>
+                          <button
+                            type="button"
+                            classList={{ "settings-switch": true, on: updateNotifEnabled() }}
+                            onClick={() => {
+                              const next = !updateNotifEnabled();
+                              setUpdateNotifEnabled(next);
+                              localStorage.setItem("bitchord_update_notif", next ? "1" : "0");
+                            }}
+                          />
+                        </div>
+                        <div class="kv-row">
+                          <span>Auto-download &amp; install when update is found</span>
+                          <button
+                            type="button"
+                            classList={{ "settings-switch": true, on: autoInstallUpdates() }}
+                            onClick={() => {
+                              const next = !autoInstallUpdates();
+                              setAutoInstallUpdates(next);
+                              localStorage.setItem("bitchord_auto_install_updates", next ? "1" : "0");
+                            }}
+                          />
+                        </div>
+
+                        <Show when={updateInfo()}>
+                          {(info) => (
+                            <div style={{ "margin-top": "12px", "border-top": "1px solid var(--divider)", "padding-top": "10px" }}>
+                              <div class="kv-row">
+                                <span>Installed / Latest Release</span>
+                                <strong>
+                                  v{info().currentVersion} ·{" "}
+                                  {info().updateAvailable
+                                    ? `v${info().latestVersion} Available`
+                                    : info().releaseTitle}
+                                </strong>
+                              </div>
+                              <Show when={info().updateAvailable && info().releaseNotes}>
+                                <pre class="secondary" style={{ "white-space": "pre-wrap", "font-size": "12px", margin: "8px 0" }}>
+                                  {info().releaseNotes}
+                                </pre>
+                              </Show>
+                              <Show when={updateProgress()}>
+                                {(prog) => (
+                                  <div class="update-progress-wrap">
+                                    <div class="secondary" style={{ "font-size": "12px", "margin-bottom": "6px" }}>
+                                      {prog().message}
+                                    </div>
+                                    <div class="update-progress-track">
+                                      <div
+                                        class="update-progress-fill"
+                                        style={{ width: `${prog().percent}%` }}
+                                      />
+                                    </div>
+                                  </div>
+                                )}
+                              </Show>
+                              <Show when={info().updateAvailable && info().downloadUrl && !updateInstalling()}>
+                                <div style={{ display: "flex", gap: "8px", "margin-top": "10px" }}>
+                                  <button
+                                    type="button"
+                                    class="pill-btn primary"
+                                    onClick={() => void installAvailableUpdate(info())}
+                                  >
+                                    Download &amp; Install v{info().latestVersion}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    class="pill-btn"
+                                    onClick={() => void openExternalUrl(info().releaseUrl)}
+                                  >
+                                    View Release Notes
+                                  </button>
+                                </div>
+                              </Show>
+                            </div>
+                          )}
+                        </Show>
+                        <Show when={updateError()}>
+                          <p class="secondary" style={{ color: "#fca5a5", "margin-top": "8px" }}>
+                            {updateError()}
+                          </p>
+                        </Show>
                       </div>
                     </Show>
                   </div>
@@ -8484,6 +8688,91 @@ export function App() {
 
       <Show when={actionToast()}>
         <div class="action-toast">{actionToast()}</div>
+      </Show>
+
+      {/* Auto-Updater Notification Banner (controlled by updateNotifEnabled, ON by default) */}
+      <Show
+        when={
+          updateNotifEnabled() &&
+          !updateBannerDismissed() &&
+          updateInfo()?.updateAvailable
+        }
+      >
+        {(info) => (
+          <div class="update-toast-card" role="status" aria-live="polite">
+            <div class="update-toast-head">
+              <div>
+                <div class="update-toast-title">
+                  Update Available: FungChord v{updateInfo()!.latestVersion}
+                </div>
+                <div class="update-toast-sub">
+                  {updateInfo()!.releaseTitle}
+                  {updateInfo()!.assetSizeBytes
+                    ? ` · ${(updateInfo()!.assetSizeBytes! / (1024 * 1024)).toFixed(1)} MB`
+                    : ""}
+                </div>
+              </div>
+              <button
+                type="button"
+                class="update-toast-close"
+                title="Dismiss"
+                onClick={() => setUpdateBannerDismissed(true)}
+              >
+                Later
+              </button>
+            </div>
+
+            <Show when={updateProgress()}>
+              {(prog) => (
+                <div class="update-progress-wrap">
+                  <div class="update-toast-sub" style={{ "margin-bottom": "5px" }}>
+                    {prog().message}
+                  </div>
+                  <div class="update-progress-track">
+                    <div
+                      class="update-progress-fill"
+                      style={{ width: `${prog().percent}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+            </Show>
+
+            <Show when={updateError()}>
+              <div class="update-toast-err">{updateError()}</div>
+            </Show>
+
+            <div class="update-toast-actions">
+              <Show when={updateInfo()?.downloadUrl && !updateInstalling()}>
+                <button
+                  type="button"
+                  class="pill-btn primary"
+                  onClick={() => void installAvailableUpdate(updateInfo())}
+                >
+                  Download &amp; Install
+                </button>
+              </Show>
+              <button
+                type="button"
+                class="pill-btn"
+                onClick={() => void openExternalUrl(updateInfo()!.releaseUrl)}
+              >
+                Release Page
+              </button>
+              <button
+                type="button"
+                class="update-mute-link"
+                onClick={() => {
+                  setUpdateNotifEnabled(false);
+                  localStorage.setItem("bitchord_update_notif", "0");
+                  setUpdateBannerDismissed(true);
+                }}
+              >
+                Turn off notifications
+              </button>
+            </div>
+          </div>
+        )}
       </Show>
     </div>
   );

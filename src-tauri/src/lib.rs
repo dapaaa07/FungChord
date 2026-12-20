@@ -3,9 +3,10 @@ use bitchord_audio::{
     DspSettings, PlayRequest, PlayTarget,
 };
 use bitchord_core::{
-    AudioOutputMode, CrossControlPlaybackSnapshot, CrossControlServer, CrossControlStatus,
-    EngineStatus, JoinPartyRequest, ListenTogetherClient, LocalHostStatus, PartyHostServer,
-    PartySessionView, ProxyStreamSpec, StreamProxy, TrackProbeResult, DEFAULT_CROSS_CONTROL_PORT,
+    check_github_release_update, AppUpdateInfo, AudioOutputMode, CrossControlPlaybackSnapshot,
+    CrossControlServer, CrossControlStatus, EngineStatus, JoinPartyRequest, ListenTogetherClient,
+    LocalHostStatus, PartyHostServer, PartySessionView, ProxyStreamSpec, StreamProxy,
+    TrackProbeResult, DEFAULT_CROSS_CONTROL_PORT,
 };
 use bitchord_innertube::{
     client::extract_sapisid, fetch_lyrics_with_providers, fetch_spotify_playlist_tracks,
@@ -1718,6 +1719,195 @@ fn perf_get_metrics() -> ProcessPerfMetrics {
     }
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateProgressEvent {
+    stage: String,
+    downloaded_bytes: u64,
+    total_bytes: u64,
+    percent: u8,
+    message: String,
+}
+
+#[tauri::command]
+async fn app_check_update(
+    state: State<'_, AppState>,
+    repo: Option<String>,
+) -> Result<AppUpdateInfo, String> {
+    Ok(check_github_release_update(
+        state.innertube.http_client(),
+        env!("CARGO_PKG_VERSION"),
+        repo.as_deref(),
+    )
+    .await)
+}
+
+#[tauri::command]
+async fn app_download_and_install_update(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    download_url: String,
+    asset_name: Option<String>,
+) -> Result<String, String> {
+    let url_trim = download_url.trim();
+    if !url_trim.starts_with("https://") {
+        return Err("Only HTTPS GitHub Release downloads are allowed.".to_string());
+    }
+
+    let raw_name = asset_name
+        .as_deref()
+        .and_then(|s| s.rsplit('/').next())
+        .or_else(|| url_trim.rsplit('/').next())
+        .unwrap_or("FungChord-update-setup.exe");
+    let clean_name: String = raw_name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let final_name = if clean_name.to_ascii_lowercase().ends_with(".exe")
+        || clean_name.to_ascii_lowercase().ends_with(".msi")
+    {
+        clean_name
+    } else {
+        format!("{clean_name}.exe")
+    };
+
+    let updates_dir = std::env::temp_dir().join("FungChord-Updates");
+    std::fs::create_dir_all(&updates_dir)
+        .map_err(|e| format!("Failed creating update cache folder: {e}"))?;
+    let dest_path = updates_dir.join(&final_name);
+
+    let _ = app.emit(
+        "updater://progress",
+        UpdateProgressEvent {
+            stage: "downloading".into(),
+            downloaded_bytes: 0,
+            total_bytes: 0,
+            percent: 0,
+            message: format!("Connecting to download {final_name}..."),
+        },
+    );
+
+    let mut resp = state
+        .innertube
+        .http_client()
+        .get(url_trim)
+        .header("User-Agent", "FungChord-Desktop-Updater/0.1")
+        .timeout(Duration::from_secs(300))
+        .send()
+        .await
+        .map_err(|e| format!("Download request failed: {e}"))?;
+
+    if !resp.status().is_success() {
+        return Err(format!("Download returned HTTP {}", resp.status().as_u16()));
+    }
+
+    let total_bytes = resp.content_length().unwrap_or(0);
+    let mut file = std::fs::File::create(&dest_path)
+        .map_err(|e| format!("Failed creating installer file: {e}"))?;
+    let mut downloaded_bytes: u64 = 0;
+    let mut last_pct: i16 = -1;
+
+    use std::io::Write;
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|e| format!("Download interrupted: {e}"))?
+    {
+        file.write_all(&chunk)
+            .map_err(|e| format!("Failed writing update file: {e}"))?;
+        downloaded_bytes += chunk.len() as u64;
+        let pct: u8 = if total_bytes > 0 {
+            ((downloaded_bytes.saturating_mul(100)) / total_bytes).min(100) as u8
+        } else {
+            0
+        };
+        if pct as i16 != last_pct {
+            last_pct = pct as i16;
+            let _ = app.emit(
+                "updater://progress",
+                UpdateProgressEvent {
+                    stage: "downloading".into(),
+                    downloaded_bytes,
+                    total_bytes,
+                    percent: pct,
+                    message: if total_bytes > 0 {
+                        format!(
+                            "Downloading {final_name} ({:.1} / {:.1} MB)",
+                            downloaded_bytes as f64 / (1024.0 * 1024.0),
+                            total_bytes as f64 / (1024.0 * 1024.0)
+                        )
+                    } else {
+                        format!(
+                            "Downloading {final_name} ({:.1} MB)",
+                            downloaded_bytes as f64 / (1024.0 * 1024.0)
+                        )
+                    },
+                },
+            );
+        }
+    }
+    file.flush()
+        .map_err(|e| format!("Failed flushing update file: {e}"))?;
+    drop(file);
+
+    let _ = app.emit(
+        "updater://progress",
+        UpdateProgressEvent {
+            stage: "installing".into(),
+            downloaded_bytes,
+            total_bytes: total_bytes.max(downloaded_bytes),
+            percent: 100,
+            message: "Download complete. Launching FungChord installer...".into(),
+        },
+    );
+
+    #[cfg(target_os = "windows")]
+    {
+        let mut cmd = if final_name.to_ascii_lowercase().ends_with(".msi") {
+            let mut c = std::process::Command::new("msiexec");
+            c.args(["/i", &dest_path.to_string_lossy(), "/passive"]);
+            c
+        } else {
+            // Tauri NSIS supports /P (passive GUI progress) + /UPDATE (closes/updates & relaunches app)
+            let mut c = std::process::Command::new(&dest_path);
+            c.args(["/P", "/UPDATE"]);
+            c
+        };
+        cmd.spawn()
+            .map_err(|e| format!("Failed launching installer {}: {e}", dest_path.display()))?;
+    }
+
+    let app_handle = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(650));
+        app_handle.exit(0);
+    });
+
+    Ok(dest_path.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    let trimmed = url.trim();
+    if !trimmed.starts_with("https://") && !trimmed.starts_with("http://") {
+        return Err("Only http/https links are allowed.".to_string());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", trimmed])
+            .spawn()
+            .map_err(|e| format!("Failed opening URL: {e}"))?;
+    }
+    Ok(())
+}
+
 #[tauri::command]
 async fn perf_apply_mode(
     app: AppHandle,
@@ -2419,6 +2609,9 @@ pub fn run() {
             storage_clear_song_cache,
             perf_apply_mode,
             perf_get_metrics,
+            app_check_update,
+            app_download_and_install_update,
+            open_external_url,
             source_test_addon,
             spotify_session_status,
             spotify_set_cookie,

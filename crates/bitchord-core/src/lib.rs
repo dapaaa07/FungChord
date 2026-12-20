@@ -2,6 +2,7 @@ pub mod cross_control;
 pub mod listen_together;
 pub mod models;
 pub mod stream_proxy;
+pub mod updater;
 
 pub use cross_control::{
     CrossControlCommand, CrossControlPlaybackSnapshot, CrossControlServer, CrossControlStatus,
@@ -14,3 +15,7 @@ pub use listen_together::{
 };
 pub use models::{AudioOutputMode, EngineStatus, ProxyStreamSpec, TrackProbeResult};
 pub use stream_proxy::StreamProxy;
+pub use updater::{
+    check_github_release_update, is_newer_version, parse_semver_tuple, AppUpdateInfo,
+    DEFAULT_GITHUB_REPO,
+};

@@ -960,6 +960,285 @@ async fn party_control(state: State<'_, AppState>, payload: Value) -> Result<(),
     state.party_client.send_control(payload).await
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DownloadedTrackInfo {
+    file_name: String,
+    file_path: String,
+    size_bytes: u64,
+    ext: String,
+    modified_ms: u64,
+}
+
+fn default_downloads_path() -> PathBuf {
+    if let Ok(home) = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")) {
+        return PathBuf::from(home).join("Music").join("FungChord");
+    }
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        return PathBuf::from(local).join("FungChord").join("Downloads");
+    }
+    PathBuf::from("FungChord-Downloads")
+}
+
+fn sanitize_filename_part(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| match c {
+            '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+            c if c.is_control() => ' ',
+            other => other,
+        })
+        .collect();
+    cleaned.trim().trim_end_matches('.').to_string()
+}
+
+#[tauri::command]
+fn downloads_default_dir() -> Result<String, String> {
+    let path = default_downloads_path();
+    std::fs::create_dir_all(&path).map_err(|e| format!("Failed creating downloads folder: {e}"))?;
+    Ok(path.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+async fn downloads_pick_folder(initial_dir: Option<String>) -> Result<Option<String>, String> {
+    tokio::task::spawn_blocking(move || {
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            let initial = initial_dir
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| default_downloads_path().to_string_lossy().to_string());
+            let escaped = initial.replace('\'', "''");
+            let script = format!(
+                "Add-Type -AssemblyName System.Windows.Forms; \
+                 $d = New-Object System.Windows.Forms.FolderBrowserDialog; \
+                 $d.Description = 'Choose folder for FungChord downloaded music'; \
+                 $d.ShowNewFolderButton = $true; \
+                 if (Test-Path -LiteralPath '{escaped}') {{ $d.SelectedPath = '{escaped}' }}; \
+                 if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{ Write-Output $d.SelectedPath }}"
+            );
+            let output = std::process::Command::new("powershell.exe")
+                .args(["-NoProfile", "-STA", "-Command", &script])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .map_err(|e| format!("Failed opening Windows folder dialog: {e}"))?;
+            if !output.status.success() {
+                return Err("Folder dialog failed".to_string());
+            }
+            let picked = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            Ok((!picked.is_empty()).then_some(picked))
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = initial_dir;
+            Err("Native folder picker is only implemented for Windows".to_string())
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn downloads_open_in_explorer(path: String, select_file: Option<bool>) -> Result<(), String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err("Folder path is empty".to_string());
+    }
+    let pb = PathBuf::from(trimmed);
+    let select = select_file.unwrap_or(false) && pb.is_file();
+    if !select {
+        std::fs::create_dir_all(&pb).map_err(|e| format!("Failed creating folder: {e}"))?;
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let mut cmd = std::process::Command::new("explorer.exe");
+        if select {
+            cmd.arg(format!("/select,{}", pb.to_string_lossy()));
+        } else {
+            cmd.arg(&pb);
+        }
+        cmd.spawn()
+            .map_err(|e| format!("Failed opening File Explorer: {e}"))?;
+        Ok(())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Err("File Explorer shortcut is Windows-only".to_string())
+    }
+}
+
+#[tauri::command]
+fn downloads_list_files(dir: String) -> Result<Vec<DownloadedTrackInfo>, String> {
+    let pb = if dir.trim().is_empty() {
+        default_downloads_path()
+    } else {
+        PathBuf::from(dir.trim())
+    };
+    if !pb.exists() {
+        return Ok(Vec::new());
+    }
+    let mut items = Vec::new();
+    let entries = std::fs::read_dir(&pb).map_err(|e| format!("Failed reading downloads folder: {e}"))?;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if !p.is_file() {
+            continue;
+        }
+        let ext = p
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if !matches!(
+            ext.as_str(),
+            "m4a" | "mp3" | "flac" | "wav" | "aac" | "opus" | "ogg" | "alac"
+        ) {
+            continue;
+        }
+        let meta = entry.metadata().ok();
+        let size_bytes = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+        let modified_ms = meta
+            .as_ref()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        items.push(DownloadedTrackInfo {
+            file_name: p
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("track")
+                .to_string(),
+            file_path: p.to_string_lossy().to_string(),
+            size_bytes,
+            ext,
+            modified_ms,
+        });
+    }
+    items.sort_by(|a, b| b.modified_ms.cmp(&a.modified_ms));
+    Ok(items)
+}
+
+#[tauri::command]
+fn downloads_delete_file(file_path: String) -> Result<(), String> {
+    let pb = PathBuf::from(file_path.trim());
+    if !pb.is_file() {
+        return Err("File does not exist".to_string());
+    }
+    std::fs::remove_file(&pb).map_err(|e| format!("Failed deleting file: {e}"))
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+async fn downloads_save_track(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    target_dir: String,
+    video_id: String,
+    title: String,
+    artist: String,
+    duration_sec: Option<u32>,
+    client_profile: PlayerClientProfile,
+    use_potoken: bool,
+    quality: Option<AudioQuality>,
+    jiosaavn_enabled: Option<bool>,
+    addons: Option<Vec<AddonSourceConfig>>,
+) -> Result<DownloadedTrackInfo, String> {
+    let dir_path = if target_dir.trim().is_empty() {
+        default_downloads_path()
+    } else {
+        PathBuf::from(target_dir.trim())
+    };
+    std::fs::create_dir_all(&dir_path)
+        .map_err(|e| format!("Failed creating downloads folder: {e}"))?;
+
+    let resolved = yt_resolve_and_proxy(
+        app,
+        state.clone(),
+        video_id,
+        client_profile,
+        use_potoken,
+        Some(title.clone()),
+        Some(artist.clone()),
+        duration_sec,
+        quality,
+        jiosaavn_enabled,
+        addons,
+        Some(false),
+        Some(false),
+    )
+    .await?;
+
+    let stream_url = resolved
+        .proxied_audio_url
+        .ok_or_else(|| "No downloadable audio stream available for this track".to_string())?;
+
+    let codec = resolved
+        .resolved_source
+        .as_ref()
+        .map(|s| s.codec.to_ascii_lowercase())
+        .unwrap_or_else(|| "m4a".to_string());
+    let ext = match codec.as_str() {
+        "flac" => "flac",
+        "wav" => "wav",
+        "mp3" => "mp3",
+        "ogg" | "vorbis" => "ogg",
+        "opus" => "opus",
+        _ => "m4a",
+    };
+
+    let clean_artist = sanitize_filename_part(&artist);
+    let clean_title = sanitize_filename_part(&title);
+    let base_name = if clean_artist.is_empty() {
+        if clean_title.is_empty() {
+            "FungChord Track".to_string()
+        } else {
+            clean_title
+        }
+    } else {
+        format!("{clean_artist} - {clean_title}")
+    };
+    let file_name = format!("{base_name}.{ext}");
+    let out_path = dir_path.join(&file_name);
+
+    let resp = state
+        .innertube
+        .http_client()
+        .get(&stream_url)
+        .timeout(Duration::from_secs(120))
+        .send()
+        .await
+        .map_err(|e| format!("Download stream failed: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("Download HTTP {}", resp.status().as_u16()));
+    }
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| format!("Failed reading downloaded bytes: {e}"))?;
+    if bytes.is_empty() {
+        return Err("Downloaded audio was empty".to_string());
+    }
+    std::fs::write(&out_path, &bytes)
+        .map_err(|e| format!("Failed writing audio file: {e}"))?;
+
+    let size_bytes = bytes.len() as u64;
+    let modified_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+
+    Ok(DownloadedTrackInfo {
+        file_name,
+        file_path: out_path.to_string_lossy().to_string(),
+        size_bytes,
+        ext: ext.to_string(),
+        modified_ms,
+    })
+}
+
 #[tauri::command]
 async fn perf_apply_mode(
     app: AppHandle,
@@ -1469,6 +1748,12 @@ pub fn run() {
             party_join,
             party_leave,
             party_control,
+            downloads_default_dir,
+            downloads_pick_folder,
+            downloads_open_in_explorer,
+            downloads_list_files,
+            downloads_delete_file,
+            downloads_save_track,
             perf_apply_mode,
             source_test_addon,
             spotify_session_status,

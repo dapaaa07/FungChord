@@ -661,3 +661,48 @@ export const partyJoin = (params: {
 export const partyLeave = () => invoke<PartySessionView>("party_leave");
 export const partyControl = (payload: Record<string, unknown>) =>
   invoke<void>("party_control", { payload });
+
+export interface DownloadedTrackInfo {
+  fileName: string;
+  filePath: string;
+  sizeBytes: number;
+  ext: string;
+  modifiedMs: number;
+}
+
+export const downloadsDefaultDir = () => invoke<string>("downloads_default_dir");
+export const downloadsPickFolder = (initialDir?: string | null) =>
+  invoke<string | null>("downloads_pick_folder", { initialDir: initialDir ?? null });
+export const downloadsOpenInExplorer = (path: string, selectFile?: boolean) =>
+  invoke<void>("downloads_open_in_explorer", {
+    path,
+    selectFile: selectFile ?? false,
+  });
+export const downloadsListFiles = (dir: string) =>
+  invoke<DownloadedTrackInfo[]>("downloads_list_files", { dir });
+export const downloadsDeleteFile = (filePath: string) =>
+  invoke<void>("downloads_delete_file", { filePath });
+export const downloadsSaveTrack = (params: {
+  targetDir: string;
+  videoId: string;
+  title: string;
+  artist: string;
+  durationSec?: number | null;
+  clientProfile: PlayerClientProfile;
+  usePotoken: boolean;
+  quality?: AudioQuality;
+  jiosaavnEnabled?: boolean;
+  addons?: AddonSourceConfig[];
+}) =>
+  invoke<DownloadedTrackInfo>("downloads_save_track", {
+    targetDir: params.targetDir,
+    videoId: params.videoId,
+    title: params.title,
+    artist: params.artist,
+    durationSec: params.durationSec ?? null,
+    clientProfile: params.clientProfile,
+    usePotoken: params.usePotoken,
+    quality: params.quality ?? "lossless",
+    jiosaavnEnabled: params.jiosaavnEnabled ?? true,
+    addons: params.addons ?? [],
+  });

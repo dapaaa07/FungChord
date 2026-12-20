@@ -75,6 +75,7 @@ import {
   type AudioPipelineState,
   type AudioQuality,
   type DiscordRpcStatus,
+  type DownloadedTrackInfo,
   type DspSettings,
   type EngineStatus,
   type HomeShelf,
@@ -103,6 +104,12 @@ import {
   audioUpdateDsp,
   discordProbeIpc,
   discordUpdatePresence,
+  downloadsDefaultDir,
+  downloadsDeleteFile,
+  downloadsListFiles,
+  downloadsOpenInExplorer,
+  downloadsPickFolder,
+  downloadsSaveTrack,
   fetchArtworkDataUrl,
   getEngineStatus,
   listAudioDevices,
@@ -577,6 +584,17 @@ export function App() {
     port: null,
   });
 
+  // Downloads Folder Configuration & Offline Files
+  const [downloadsDir, setDownloadsDir] = createSignal(
+    localStorage.getItem("bitchord_downloads_dir") || ""
+  );
+  const [downloadsDirDraft, setDownloadsDirDraft] = createSignal(
+    localStorage.getItem("bitchord_downloads_dir") || ""
+  );
+  const [downloadedFiles, setDownloadedFiles] = createSignal<DownloadedTrackInfo[]>([]);
+  const [downloadsMsg, setDownloadsMsg] = createSignal("");
+  const [downloadingVideoId, setDownloadingVideoId] = createSignal<string | null>(null);
+
   const getPartyDeviceId = () => {
     let id = localStorage.getItem("bitchord_device_id");
     if (!id) {
@@ -611,6 +629,110 @@ export function App() {
     );
     setSearchQueryHistory(next);
     localStorage.setItem("bitchord_search_queries", JSON.stringify(next));
+  };
+
+  const refreshDownloadsList = async (dirOverride?: string) => {
+    const dir = (dirOverride ?? downloadsDir()).trim();
+    if (!dir) return;
+    try {
+      const files = await downloadsListFiles(dir);
+      setDownloadedFiles(files);
+    } catch (e) {
+      setDownloadsMsg(String(e));
+    }
+  };
+
+  const updateDownloadsFolder = async (dir: string) => {
+    const clean = dir.trim();
+    if (!clean) return;
+    setDownloadsDir(clean);
+    setDownloadsDirDraft(clean);
+    localStorage.setItem("bitchord_downloads_dir", clean);
+    setDownloadsMsg(`Downloads folder saved: ${clean}`);
+    await refreshDownloadsList(clean);
+  };
+
+  const handleBrowseDownloadsFolder = async () => {
+    setDownloadsMsg("");
+    try {
+      const picked = await downloadsPickFolder(downloadsDir() || null);
+      if (picked) {
+        await updateDownloadsFolder(picked);
+      }
+    } catch (e) {
+      setDownloadsMsg(String(e));
+    }
+  };
+
+  const handleOpenDownloadsExplorer = async (pathOverride?: string, selectFile = false) => {
+    setDownloadsMsg("");
+    try {
+      let target = (pathOverride ?? downloadsDir()).trim();
+      if (!target) {
+        target = await downloadsDefaultDir();
+        await updateDownloadsFolder(target);
+      }
+      await downloadsOpenInExplorer(target, selectFile);
+    } catch (e) {
+      setDownloadsMsg(String(e));
+    }
+  };
+
+  const handleDownloadTrack = async (track: SearchTrackResult) => {
+    if (!track.videoId || downloadingVideoId()) return;
+    setDownloadingVideoId(track.videoId);
+    setDownloadsMsg(`Downloading "${track.title}"...`);
+    try {
+      let dir = downloadsDir().trim();
+      if (!dir) {
+        dir = await downloadsDefaultDir();
+        await updateDownloadsFolder(dir);
+      }
+      const durMs = parseDurationHintMs(track.duration);
+      const saved = await downloadsSaveTrack({
+        targetDir: dir,
+        videoId: track.videoId,
+        title: track.title,
+        artist: track.artist,
+        durationSec: durMs ? Math.round(durMs / 1000) : null,
+        clientProfile: clientProfile(),
+        usePotoken: usePoToken(),
+        quality: audioQuality(),
+        jiosaavnEnabled: jiosaavnEnabled(),
+        addons: addonSources(),
+      });
+      setDownloadsMsg(`Saved: ${saved.fileName}`);
+      await refreshDownloadsList(dir);
+    } catch (e) {
+      setDownloadsMsg(`Download failed: ${String(e)}`);
+    } finally {
+      setDownloadingVideoId(null);
+    }
+  };
+
+  const playDownloadedTrack = async (item: DownloadedTrackInfo) => {
+    setStatusError("");
+    manualStopLock = true;
+    setCurrentTrack({
+      videoId: `local:${item.filePath}`,
+      title: item.fileName.replace(/\.[^.]+$/, ""),
+      artist: "Offline Download",
+      duration: null,
+      thumbnailUrl: null,
+    });
+    try {
+      const next = await audioPlayFile(
+        item.filePath,
+        item.fileName.replace(/\.[^.]+$/, ""),
+        "Offline Download"
+      );
+      manualStopLock = false;
+      setAudioState(next);
+      if (next.lastError) setStatusError(next.lastError);
+    } catch (e) {
+      manualStopLock = false;
+      setStatusError(String(e));
+    }
   };
 
   const syncDiscordPresence = (
@@ -1559,6 +1681,15 @@ export function App() {
       if (pSt.active) {
         setPartyView(pSt);
       }
+
+      let activeDlDir = downloadsDir().trim();
+      if (!activeDlDir) {
+        activeDlDir = await downloadsDefaultDir();
+        setDownloadsDir(activeDlDir);
+        setDownloadsDirDraft(activeDlDir);
+        localStorage.setItem("bitchord_downloads_dir", activeDlDir);
+      }
+      await refreshDownloadsList(activeDlDir);
     } catch (e) {
       setStatusError(String(e));
     }
@@ -3235,18 +3366,103 @@ export function App() {
             {/* DOWNLOADS VIEW */}
             <Show when={page() === "downloads"}>
               <div class="astra-card">
-                <h3>Downloads</h3>
-                <p class="secondary">
-                  Offline tracks &amp; cached audio streams will appear here. You can also play FLAC/WAV/MP3 directly from Local Music.
+                <div class="shelf-header" style={{ "margin-bottom": "8px" }}>
+                  <h3>Downloads</h3>
+                  <div class="chip-row">
+                    <Show when={currentTrack() && currentTrack()!.videoId && !currentTrack()!.videoId.startsWith("local:")}>
+                      <button
+                        type="button"
+                        class="pill-btn primary"
+                        disabled={downloadingVideoId() !== null}
+                        onClick={() => void handleDownloadTrack(currentTrack()!)}
+                      >
+                        {downloadingVideoId() ? "Downloading..." : `Download "${currentTrack()!.title}"`}
+                      </button>
+                    </Show>
+                    <button
+                      type="button"
+                      class="pill-btn"
+                      onClick={() => void handleOpenDownloadsExplorer()}
+                    >
+                      Open in File Explorer
+                    </button>
+                    <button
+                      type="button"
+                      class="pill-btn"
+                      onClick={() => {
+                        setSettingsSection("Downloads");
+                        navigate("settings");
+                      }}
+                    >
+                      Configure Folder
+                    </button>
+                  </div>
+                </div>
+                <p class="secondary" style={{ "font-size": "12.5px" }}>
+                  Folder: <strong>{downloadsDir() || "Loading..."}</strong>
                 </p>
-                <button
-                  type="button"
-                  class="pill-btn"
-                  style={{ "margin-top": "10px" }}
-                  onClick={() => navigate("local")}
+                <Show when={downloadsMsg()}>
+                  <div class="addon-test-status" style={{ "margin-top": "10px" }}>
+                    {downloadsMsg()}
+                  </div>
+                </Show>
+              </div>
+
+              <div class="astra-card" style={{ "margin-top": "16px" }}>
+                <div class="shelf-header">
+                  <h3>Saved Music ({downloadedFiles().length})</h3>
+                  <button
+                    type="button"
+                    class="pill-btn"
+                    onClick={() => void refreshDownloadsList()}
+                  >
+                    Refresh
+                  </button>
+                </div>
+                <Show
+                  when={downloadedFiles().length > 0}
+                  fallback={
+                    <p class="secondary">
+                      No downloaded audio files found in this folder yet. Play a song and click the Download button on the player bar to save it offline.
+                    </p>
+                  }
                 >
-                  Open Local Music
-                </button>
+                  <div class="settings-group-card" style={{ "margin-top": "10px" }}>
+                    <For each={downloadedFiles()}>
+                      {(file) => (
+                        <div class="settings-row" onClick={() => void playDownloadedTrack(file)}>
+                          <span class="settings-row-icon"><DownloadIcon size={16} /></span>
+                          <div class="settings-row-text">
+                            <div class="settings-row-title">{file.fileName}</div>
+                            <div class="settings-row-sub">
+                              {file.ext.toUpperCase()} · {(file.sizeBytes / (1024 * 1024)).toFixed(2)} MB
+                            </div>
+                          </div>
+                          <div class="chip-row" onClick={(e) => e.stopPropagation()}>
+                            <button
+                              type="button"
+                              class="pill-btn"
+                              onClick={() => void handleOpenDownloadsExplorer(file.filePath, true)}
+                            >
+                              Show in Explorer
+                            </button>
+                            <button
+                              type="button"
+                              class="source-icon-btn danger"
+                              title="Delete file"
+                              onClick={async () => {
+                                await downloadsDeleteFile(file.filePath);
+                                await refreshDownloadsList();
+                              }}
+                            >
+                              <TrashIcon size={14} />
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </For>
+                  </div>
+                </Show>
               </div>
             </Show>
 
@@ -4600,15 +4816,22 @@ export function App() {
 
                       {/* Group 3: System & Preferences List */}
                       <div class="settings-group-card">
-                        <Show when={matches("Downloads")}>
+                        <Show when={matches("Downloads Folder Explorer Offline")}>
                           <button
                             type="button"
                             class="settings-row"
-                            onClick={() => navigate("downloads")}
+                            onClick={() => {
+                              setDownloadsDirDraft(downloadsDir());
+                              setSettingsSection("Downloads");
+                              void refreshDownloadsList();
+                            }}
                           >
                             <span class="settings-row-icon"><DownloadIcon size={17} /></span>
                             <div class="settings-row-text">
                               <div class="settings-row-title">Downloads</div>
+                              <div class="settings-row-sub">
+                                {downloadsDir() || "Configure save folder & Explorer shortcut"}
+                              </div>
                             </div>
                             <ChevronRightIcon size={15} class="settings-chevron" />
                           </button>
@@ -5434,6 +5657,125 @@ export function App() {
                             Disconnect
                           </button>
                         </div>
+                      </div>
+                    </Show>
+
+                    <Show when={sec() === "Downloads"}>
+                      <div class="astra-card">
+                        <h3>Download Folder</h3>
+                        <p class="secondary">
+                          Choose where downloaded tracks from FungChord are saved on your computer.
+                        </p>
+                        <div style={{ display: "flex", gap: "8px", "margin-top": "12px" }}>
+                          <input
+                            type="text"
+                            class="addon-input"
+                            style={{ height: "40px" }}
+                            value={downloadsDirDraft()}
+                            onInput={(e) => setDownloadsDirDraft(e.currentTarget.value)}
+                            placeholder="C:\Users\...\Music\FungChord"
+                          />
+                          <button
+                            type="button"
+                            class="pill-btn"
+                            onClick={() => void handleBrowseDownloadsFolder()}
+                          >
+                            Browse...
+                          </button>
+                          <button
+                            type="button"
+                            class="pill-btn primary"
+                            onClick={() => void updateDownloadsFolder(downloadsDirDraft())}
+                          >
+                            Save
+                          </button>
+                        </div>
+
+                        <div class="chip-row" style={{ "margin-top": "12px" }}>
+                          <button
+                            type="button"
+                            class="pill-btn primary"
+                            onClick={() => void handleOpenDownloadsExplorer()}
+                          >
+                            Open Folder in File Explorer
+                          </button>
+                          <button
+                            type="button"
+                            class="pill-btn"
+                            onClick={async () => {
+                              const def = await downloadsDefaultDir();
+                              await updateDownloadsFolder(def);
+                            }}
+                          >
+                            Reset Default
+                          </button>
+                        </div>
+
+                        <Show when={downloadsMsg()}>
+                          <div class="addon-test-status" style={{ "margin-top": "12px" }}>
+                            {downloadsMsg()}
+                          </div>
+                        </Show>
+                      </div>
+
+                      <div class="astra-card">
+                        <div class="shelf-header">
+                          <h3>Downloaded Music ({downloadedFiles().length})</h3>
+                          <button
+                            type="button"
+                            class="pill-btn"
+                            onClick={() => void refreshDownloadsList()}
+                          >
+                            Refresh
+                          </button>
+                        </div>
+                        <Show
+                          when={downloadedFiles().length > 0}
+                          fallback={
+                            <p class="secondary" style={{ margin: "8px 0 0" }}>
+                              No audio files inside this folder yet. Downloads follow your Audio quality ({audioQualityLabel(audioQuality())}) &amp; Music sources order.
+                            </p>
+                          }
+                        >
+                          <div class="settings-group-card" style={{ "margin-top": "10px" }}>
+                            <For each={downloadedFiles()}>
+                              {(file) => (
+                                <div
+                                  class="settings-row"
+                                  onClick={() => void playDownloadedTrack(file)}
+                                >
+                                  <span class="settings-row-icon"><DownloadIcon size={16} /></span>
+                                  <div class="settings-row-text">
+                                    <div class="settings-row-title">{file.fileName}</div>
+                                    <div class="settings-row-sub">
+                                      {file.ext.toUpperCase()} · {(file.sizeBytes / (1024 * 1024)).toFixed(2)} MB
+                                    </div>
+                                  </div>
+                                  <div class="chip-row" onClick={(e) => e.stopPropagation()}>
+                                    <button
+                                      type="button"
+                                      class="pill-btn"
+                                      onClick={() => void handleOpenDownloadsExplorer(file.filePath, true)}
+                                    >
+                                      Show in Explorer
+                                    </button>
+                                    <button
+                                      type="button"
+                                      class="source-icon-btn danger"
+                                      title="Delete file"
+                                      onClick={async () => {
+                                        await downloadsDeleteFile(file.filePath);
+                                        await refreshDownloadsList();
+                                      }}
+                                    >
+                                      <TrashIcon size={14} />
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
+                            </For>
+                          </div>
+                        </Show>
                       </div>
                     </Show>
 
@@ -6529,6 +6871,21 @@ export function App() {
                 value={dsp().volume}
                 onInput={(e) => void applyDsp({ volume: Number(e.currentTarget.value) })}
               />
+              <Show when={currentTrack() && currentTrack()!.videoId && !currentTrack()!.videoId.startsWith("local:")}>
+                <button
+                  type="button"
+                  class="dock-icon-btn"
+                  disabled={downloadingVideoId() === currentTrack()!.videoId}
+                  onClick={() => void handleDownloadTrack(currentTrack()!)}
+                  title={
+                    downloadingVideoId() === currentTrack()!.videoId
+                      ? "Downloading..."
+                      : "Download Track to Configured Folder"
+                  }
+                >
+                  <DownloadIcon size={15} />
+                </button>
+              </Show>
               <button
                 type="button"
                 classList={{

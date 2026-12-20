@@ -7,14 +7,15 @@ use bitchord_core::{
     PartyHostServer, PartySessionView, ProxyStreamSpec, StreamProxy, TrackProbeResult,
 };
 use bitchord_innertube::{
-    client::extract_sapisid, fetch_lrclib_lyrics, fetch_spotify_playlist_tracks,
+    client::extract_sapisid, fetch_lyrics_with_providers, fetch_spotify_playlist_tracks,
     fetch_spotify_playlists, lastfm_get_mobile_session, probe_discord_ipc, resolve_from_addon,
     resolve_from_jiosaavn, submit_lastfm, submit_listenbrainz, submit_resonance,
-    test_addon_server, update_discord_presence_sync, validate_listenbrainz_token,
-    validate_resonance_server, AccountProfile, AddonSourceConfig, AddonTestResult,
-    ArtistPageResult, AudioQuality, BotGuardBridge, DiscordPresenceUpdate, DiscordRpcStatus,
-    HomeShelf, InnerTubeClient, LastFmSessionResult, LyricsResult, MoodGenreSection,
-    PlayerClientProfile, PlayerResolveResult, PoTokenPair, ScrobbleValidateResult, SearchFilter,
+    test_addon_server, test_custom_lyrics_provider, update_discord_presence_sync,
+    validate_listenbrainz_token, validate_resonance_server, AccountProfile, AddonSourceConfig,
+    AddonTestResult, ArtistPageResult, AudioQuality, BotGuardBridge, DiscordPresenceUpdate,
+    DiscordRpcStatus, HomeShelf, InnerTubeClient, LastFmSessionResult, LyricsProviderConfig,
+    LyricsProviderTestResult, LyricsResult, MoodGenreSection, PlayerClientProfile,
+    PlayerResolveResult, PoTokenPair, ScrobbleValidateResult, SearchFilter,
     SearchSuggestionsResult, SearchTrackResult, SourceResolutionMeta, SpotifyPlaylist,
     SpotifyTrack,
 };
@@ -786,10 +787,26 @@ async fn lyrics_get(
     title: String,
     artist: String,
     duration_ms: Option<u64>,
+    providers: Option<Vec<LyricsProviderConfig>>,
 ) -> Result<LyricsResult, String> {
-    fetch_lrclib_lyrics(state.innertube.http_client(), &title, &artist, duration_ms)
-        .await
-        .map_err(|e| e.to_string())
+    fetch_lyrics_with_providers(
+        state.innertube.http_client(),
+        &title,
+        &artist,
+        duration_ms,
+        providers,
+    )
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn lyrics_test_provider(
+    state: State<'_, AppState>,
+    name: String,
+    url: String,
+) -> Result<LyricsProviderTestResult, String> {
+    Ok(test_custom_lyrics_provider(state.innertube.http_client(), &name, &url).await)
 }
 
 #[tauri::command]
@@ -2045,6 +2062,7 @@ pub fn run() {
             scrobble_lastfm_auth,
             scrobble_dispatch,
             lyrics_get,
+            lyrics_test_provider,
             set_window_theme,
         ])
         .run(tauri::generate_context!())

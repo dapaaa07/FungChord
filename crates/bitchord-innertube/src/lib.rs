@@ -22,7 +22,10 @@ pub use integrations::{
     DiscordPresenceUpdate, DiscordRpcStatus, LastFmSessionResult, ScrobbleValidateResult,
     SpotifyPlaylist, SpotifyTrack,
 };
-pub use lyrics::{fetch_lrclib_lyrics, LyricLine, LyricsError, LyricsResult};
+pub use lyrics::{
+    fetch_lrclib_lyrics, fetch_lyrics_with_providers, test_custom_lyrics_provider, LyricLine,
+    LyricsError, LyricsProviderConfig, LyricsProviderTestResult, LyricsResult,
+};
 pub use sources::{
     resolve_from_addon, resolve_from_jiosaavn, test_addon_server, AddonQualityOption,
     AddonSourceConfig, AddonTestResult, AudioQuality, ResolvedExternalStream, SourceResolutionMeta,

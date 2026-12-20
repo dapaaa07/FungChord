@@ -53,7 +53,7 @@ export function LyricsView(props: LyricsViewProps) {
       <Show when={props.loading}>
         <div class="lyrics-empty">
           <div class="spinner" />
-          <p class="secondary">Fetching synced lyrics from LrcLib...</p>
+          <p class="secondary">Fetching synced lyrics across providers...</p>
         </div>
       </Show>
 
@@ -69,11 +69,15 @@ export function LyricsView(props: LyricsViewProps) {
       <Show when={!props.loading && props.lyrics?.found && props.lyrics.instrumental}>
         <div class="lyrics-empty">
           <p class="lyrics-empty-title">Instrumental</p>
-          <p class="secondary">This track is marked instrumental on LrcLib.</p>
+          <p class="secondary">This track is marked instrumental ({props.lyrics?.source}).</p>
         </div>
       </Show>
 
       <Show when={!props.loading && (props.lyrics?.lines.length ?? 0) > 0}>
+        <div class="lyrics-source-pill" style={{ "margin-bottom": "10px", opacity: 0.72 }}>
+          {props.lyrics!.source}
+          {props.lyrics!.wordSynced ? " · Word-synced" : " · Synced"}
+        </div>
         <div class="lyrics-lines">
           <For each={props.lyrics?.lines ?? []}>
             {(line, idx) => {
@@ -109,7 +113,9 @@ export function LyricsView(props: LyricsViewProps) {
         }
       >
         <div class="lyrics-plain-box">
-          <div class="lyrics-source-pill">Plain Lyrics</div>
+          <div class="lyrics-source-pill">
+            {props.lyrics?.source || "Plain Lyrics"} · Plain
+          </div>
           <pre class="lyrics-plain">{props.lyrics?.plainLyrics}</pre>
         </div>
       </Show>

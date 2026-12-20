@@ -136,6 +136,24 @@ export interface LyricsResult {
   syncedLyrics: string | null;
   plainLyrics: string | null;
   lines: LyricLine[];
+  wordSynced?: boolean;
+}
+
+export interface LyricsProviderConfig {
+  id: string;
+  name: string;
+  kind: "builtin" | "custom";
+  enabled: boolean;
+  url?: string | null;
+  detail?: string;
+  wordSynced?: boolean;
+}
+
+export interface LyricsProviderTestResult {
+  ok: boolean;
+  lineCount: number;
+  synced: boolean;
+  message: string;
 }
 
 export type PlayerClientProfile =
@@ -406,13 +424,18 @@ export const perfApplyMode = (potatoMode: boolean, darkTheme?: boolean) =>
 export const lyricsGet = (
   title: string,
   artist: string,
-  durationMs?: number | null
+  durationMs?: number | null,
+  providers?: LyricsProviderConfig[]
 ) =>
   invoke<LyricsResult>("lyrics_get", {
     title,
     artist,
     durationMs: durationMs ?? null,
+    providers: providers ?? null,
   });
+
+export const lyricsTestProvider = (name: string, url: string) =>
+  invoke<LyricsProviderTestResult>("lyrics_test_provider", { name, url });
 
 export const setWindowTheme = (dark: boolean) =>
   invoke<void>("set_window_theme", { dark });

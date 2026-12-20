@@ -80,6 +80,8 @@ import {
   type EngineStatus,
   type HomeShelf,
   type LocalHostStatus,
+  type LyricsProviderConfig,
+  type LyricsProviderTestResult,
   type LyricsResult,
   type MoodGenreSection,
   type MoodGenreTile,
@@ -116,6 +118,7 @@ import {
   getEngineStatus,
   listAudioDevices,
   lyricsGet,
+  lyricsTestProvider,
   partyControl,
   partyCreate,
   partyHostStart,
@@ -353,6 +356,97 @@ const AUDIO_QUALITY_OPTIONS: { id: AudioQuality; label: string; sub: string }[] 
 
 function audioQualityLabel(q: AudioQuality): string {
   return AUDIO_QUALITY_OPTIONS.find((item) => item.id === q)?.label ?? "Lossless";
+}
+
+const DEFAULT_LYRICS_PROVIDERS: LyricsProviderConfig[] = [
+  {
+    id: "lrc_red",
+    name: "lrc.red",
+    kind: "builtin",
+    enabled: true,
+    detail: "Apple timings by recording, syllable by syllable",
+    wordSynced: true,
+  },
+  {
+    id: "bini_lyrics",
+    name: "BiniLyrics",
+    kind: "builtin",
+    enabled: true,
+    detail: "Apple Music TTML matched on the recording itself",
+    wordSynced: true,
+  },
+  {
+    id: "better_lyrics",
+    name: "BetterLyrics",
+    kind: "builtin",
+    enabled: true,
+    detail: "Apple Music timings, word by word",
+    wordSynced: true,
+  },
+  {
+    id: "better_lyrics_portato",
+    name: "BetterLyrics Portato",
+    kind: "builtin",
+    enabled: true,
+    detail: "QQ Music karaoke timings through BetterLyrics",
+    wordSynced: true,
+  },
+  {
+    id: "lyrics_plus",
+    name: "LyricsPlus",
+    kind: "builtin",
+    enabled: true,
+    detail: "Syllable by syllable, on community mirrors",
+    wordSynced: true,
+  },
+  {
+    id: "unison",
+    name: "Unison",
+    kind: "builtin",
+    enabled: true,
+    detail: "Contributed by listeners, so it has what nobody licensed",
+    wordSynced: true,
+  },
+  {
+    id: "kugou",
+    name: "KuGou",
+    kind: "builtin",
+    enabled: true,
+    detail: "Whole lines, strong outside the English catalogue",
+    wordSynced: false,
+  },
+  {
+    id: "lrclib",
+    name: "LRCLIB",
+    kind: "builtin",
+    enabled: true,
+    detail: "Whole lines only, and always up",
+    wordSynced: false,
+  },
+];
+
+function loadInitialLyricsProviders(): LyricsProviderConfig[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem("bitchord_lyrics_providers") || "null");
+    if (!Array.isArray(raw) || raw.length === 0) return DEFAULT_LYRICS_PROVIDERS;
+    const byId = new Map(DEFAULT_LYRICS_PROVIDERS.map((p) => [p.id, p]));
+    const restored: LyricsProviderConfig[] = [];
+    for (const item of raw) {
+      if (item && item.kind === "custom" && item.url) {
+        restored.push(item);
+      } else if (item && byId.has(item.id)) {
+        restored.push({ ...byId.get(item.id)!, enabled: item.enabled !== false });
+      }
+    }
+    for (const def of DEFAULT_LYRICS_PROVIDERS) {
+      if (!restored.some((r) => r.id === def.id)) {
+        restored.push(def);
+      }
+    }
+    return restored;
+  } catch {
+    return DEFAULT_LYRICS_PROVIDERS;
+  }
 }
 
 export function App() {
@@ -611,6 +705,17 @@ export function App() {
   );
   const [songCacheStats, setSongCacheStats] = createSignal<SongCacheStats | null>(null);
 
+  // Lyrics Providers (BitChord Waterfall + Custom HTTP Providers)
+  const [lyricsProviders, setLyricsProviders] = createSignal<LyricsProviderConfig[]>(
+    loadInitialLyricsProviders()
+  );
+  const [addLyricsProvOpen, setAddLyricsProvOpen] = createSignal(false);
+  const [lyricsProvNameInput, setLyricsProvNameInput] = createSignal("");
+  const [lyricsProvUrlInput, setLyricsProvUrlInput] = createSignal("");
+  const [lyricsProvTestResult, setLyricsProvTestResult] =
+    createSignal<LyricsProviderTestResult | null>(null);
+  const [lyricsProvTesting, setLyricsProvTesting] = createSignal(false);
+
   const getPartyDeviceId = () => {
     let id = localStorage.getItem("bitchord_device_id");
     if (!id) {
@@ -702,6 +807,73 @@ export function App() {
     } catch {
       // ignore
     }
+  };
+
+  const persistLyricsProviders = (next: LyricsProviderConfig[]) => {
+    setLyricsProviders(next);
+    localStorage.setItem("bitchord_lyrics_providers", JSON.stringify(next));
+  };
+
+  const toggleLyricsProvider = (id: string) => {
+    persistLyricsProviders(
+      lyricsProviders().map((p) => (p.id === id ? { ...p, enabled: !p.enabled } : p))
+    );
+  };
+
+  const moveLyricsProvider = (idx: number, dir: -1 | 1) => {
+    const list = [...lyricsProviders()];
+    const target = idx + dir;
+    if (target < 0 || target >= list.length) return;
+    [list[idx], list[target]] = [list[target], list[idx]];
+    persistLyricsProviders(list);
+  };
+
+  const removeLyricsProvider = (id: string) => {
+    persistLyricsProviders(lyricsProviders().filter((p) => p.id !== id));
+  };
+
+  const openAddLyricsProviderModal = () => {
+    setLyricsProvNameInput("");
+    setLyricsProvUrlInput("");
+    setLyricsProvTestResult(null);
+    setAddLyricsProvOpen(true);
+  };
+
+  const handleTestLyricsProvider = async () => {
+    const url = lyricsProvUrlInput().trim();
+    if (!url) return;
+    const name = lyricsProvNameInput().trim() || "Custom Lyrics";
+    setLyricsProvTesting(true);
+    setLyricsProvTestResult(null);
+    try {
+      setLyricsProvTestResult(await lyricsTestProvider(name, url));
+    } catch (e) {
+      setLyricsProvTestResult({
+        ok: false,
+        lineCount: 0,
+        synced: false,
+        message: String(e),
+      });
+    } finally {
+      setLyricsProvTesting(false);
+    }
+  };
+
+  const handleSaveLyricsProvider = () => {
+    const url = lyricsProvUrlInput().trim();
+    if (!url) return;
+    const name = lyricsProvNameInput().trim() || "Custom Lyrics";
+    const entry: LyricsProviderConfig = {
+      id: `custom-lyrics-${Date.now()}`,
+      name,
+      kind: "custom",
+      enabled: true,
+      url,
+      detail: `Custom HTTP endpoint · ${url}`,
+      wordSynced: false,
+    };
+    persistLyricsProviders([entry, ...lyricsProviders()]);
+    setAddLyricsProvOpen(false);
   };
 
   const refreshDownloadsList = async (dirOverride?: string) => {
@@ -1387,7 +1559,8 @@ export function App() {
       const res = await lyricsGet(
         track.title,
         track.artist,
-        durMs ?? parseDurationHintMs(track.duration)
+        durMs ?? parseDurationHintMs(track.duration),
+        lyricsProviders()
       );
       setLyrics(res);
     } catch {
@@ -5075,6 +5248,23 @@ export function App() {
                           </button>
                         </Show>
 
+                        <Show when={matches("Lyrics providers LrcLib BetterLyrics BiniLyrics lrc.red KuGou Unison Custom")}>
+                          <button
+                            type="button"
+                            class="settings-row"
+                            onClick={() => setSettingsSection("Lyrics providers")}
+                          >
+                            <span class="settings-row-icon"><LyricsIcon size={17} /></span>
+                            <div class="settings-row-text">
+                              <div class="settings-row-title">Lyrics providers</div>
+                            </div>
+                            <span class="settings-row-value">
+                              {lyricsProviders().filter((p) => p.enabled).length} active
+                            </span>
+                            <ChevronRightIcon size={15} class="settings-chevron" />
+                          </button>
+                        </Show>
+
                         <Show when={matches("Appearance Theme Dark Light OLED")}>
                           <button
                             type="button"
@@ -6041,6 +6231,115 @@ export function App() {
                       </div>
                       <p class="settings-note">
                         Audio quality determines which streaming sources can play.
+                      </p>
+                    </Show>
+
+                    <Show when={sec() === "Lyrics providers"}>
+                      <div class="settings-group-card">
+                        <For each={lyricsProviders()}>
+                          {(prov, idx) => (
+                            <div
+                              class="settings-row"
+                              onClick={() => toggleLyricsProvider(prov.id)}
+                            >
+                              <span class="source-index-num">{idx() + 1}</span>
+                              <span class="settings-row-icon"><LyricsIcon size={16} /></span>
+                              <div class="settings-row-text">
+                                <div class="settings-row-title">
+                                  {prov.name}
+                                  {prov.kind === "custom" ? (
+                                    <span class="perf-mvp-badge" style={{ "margin-left": "8px" }}>
+                                      Custom
+                                    </span>
+                                  ) : null}
+                                </div>
+                                <div class="settings-row-sub">
+                                  {prov.detail ||
+                                    (prov.wordSynced ? "Word-synced" : "Line-synced")}
+                                </div>
+                              </div>
+                              <div
+                                class="source-row-controls"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <button
+                                  type="button"
+                                  class="source-icon-btn"
+                                  title="Move up priority"
+                                  disabled={idx() === 0}
+                                  onClick={() => moveLyricsProvider(idx(), -1)}
+                                >
+                                  ↑
+                                </button>
+                                <button
+                                  type="button"
+                                  class="source-icon-btn"
+                                  title="Move down priority"
+                                  disabled={idx() === lyricsProviders().length - 1}
+                                  onClick={() => moveLyricsProvider(idx(), 1)}
+                                >
+                                  ↓
+                                </button>
+                                <Show when={prov.kind === "custom"}>
+                                  <button
+                                    type="button"
+                                    class="source-icon-btn danger"
+                                    title="Remove custom provider"
+                                    onClick={() => removeLyricsProvider(prov.id)}
+                                  >
+                                    <TrashIcon size={14} />
+                                  </button>
+                                </Show>
+                                <button
+                                  type="button"
+                                  role="switch"
+                                  aria-checked={prov.enabled}
+                                  classList={{ "settings-switch": true, on: prov.enabled }}
+                                  onClick={() => toggleLyricsProvider(prov.id)}
+                                />
+                              </div>
+                            </div>
+                          )}
+                        </For>
+
+                        <button
+                          type="button"
+                          class="settings-row"
+                          onClick={openAddLyricsProviderModal}
+                        >
+                          <span class="settings-row-icon" style={{ "margin-left": "16px" }}>
+                            <PlusIcon size={17} />
+                          </span>
+                          <div class="settings-row-text">
+                            <div class="settings-row-title">Add lyrics provider</div>
+                            <div class="settings-row-sub">
+                              Add a custom HTTP endpoint returning LRC, TTML, JSON, or plain lyrics.
+                            </div>
+                          </div>
+                          <ChevronRightIcon size={15} class="settings-chevron" />
+                        </button>
+                      </div>
+
+                      <div class="chip-row">
+                        <button
+                          type="button"
+                          class="pill-btn"
+                          onClick={() => persistLyricsProviders(DEFAULT_LYRICS_PROVIDERS)}
+                        >
+                          Reset Default Priority
+                        </button>
+                        <Show when={currentTrack()}>
+                          <button
+                            type="button"
+                            class="pill-btn primary"
+                            onClick={() => void loadLyricsForTrack(currentTrack()!)}
+                          >
+                            Reload Lyrics for Current Song
+                          </button>
+                        </Show>
+                      </div>
+                      <p class="settings-note">
+                        FungChord asks enabled providers in order until synced lyrics are found, falling back to plain lyrics if no timed lines exist.
                       </p>
                     </Show>
 
@@ -7340,6 +7639,72 @@ export function App() {
                 class="addon-text-btn"
                 disabled={addonTesting() || !addonUrlInput().trim()}
                 onClick={() => void handleSaveAddonSource()}
+              >
+                Save
+              </button>
+            </div>
+          </div>
+        </div>
+      </Show>
+
+      {/* Add Custom Lyrics Provider Modal */}
+      <Show when={addLyricsProvOpen()}>
+        <div
+          class="modal-backdrop"
+          onClick={() => !lyricsProvTesting() && setAddLyricsProvOpen(false)}
+        >
+          <div class="addon-modal-card" onClick={(e) => e.stopPropagation()}>
+            <h3 class="addon-modal-title">Add lyrics provider</h3>
+            <input
+              type="text"
+              class="addon-input"
+              value={lyricsProvNameInput()}
+              onInput={(e) => setLyricsProvNameInput(e.currentTarget.value)}
+              placeholder="Provider Name (e.g. My Lyrics Mirror)"
+              autofocus
+            />
+            <input
+              type="text"
+              class="addon-input"
+              value={lyricsProvUrlInput()}
+              onInput={(e) => {
+                setLyricsProvUrlInput(e.currentTarget.value);
+                setLyricsProvTestResult(null);
+              }}
+              placeholder="https://example.com/lyrics?title={title}&artist={artist}"
+            />
+            <p class="addon-modal-desc">
+              Supports {"{title}"}, {"{artist}"}, and {"{duration}"} placeholders (or auto query parameters) returning TTML, LRC, JSON, or plain text.
+            </p>
+            <Show when={lyricsProvTestResult()}>
+              {(res) => (
+                <div classList={{ "addon-test-status": true, ok: res().ok, err: !res().ok }}>
+                  {res().message}
+                </div>
+              )}
+            </Show>
+            <div class="addon-modal-actions">
+              <button
+                type="button"
+                class="addon-text-btn muted"
+                disabled={lyricsProvTesting()}
+                onClick={() => setAddLyricsProvOpen(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                class="addon-text-btn"
+                disabled={lyricsProvTesting() || !lyricsProvUrlInput().trim()}
+                onClick={() => void handleTestLyricsProvider()}
+              >
+                {lyricsProvTesting() ? "Testing..." : "Test"}
+              </button>
+              <button
+                type="button"
+                class="addon-text-btn"
+                disabled={lyricsProvTesting() || !lyricsProvUrlInput().trim()}
+                onClick={handleSaveLyricsProvider}
               >
                 Save
               </button>

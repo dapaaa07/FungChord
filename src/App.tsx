@@ -3068,7 +3068,7 @@ export function App() {
             </button>
             <button
               type="button"
-              class="panel-toggle-btn"
+              class="panel-toggle-btn shortcuts-help-btn"
               onClick={() => setShortcutsOpen(true)}
               title="Keyboard Shortcuts (Ctrl+/)"
             >
@@ -8532,7 +8532,14 @@ Full text: https://github.com/dapaaa07/FungChord/blob/main/LICENSE`}</pre>
                   loading="eager"
                 />
               </button>
-              <div class="dock-meta">
+              <div
+                class="dock-meta"
+                onClick={() => {
+                  if (typeof window !== "undefined" && window.innerWidth <= 900) {
+                    setFullscreenOpen(true);
+                  }
+                }}
+              >
                 <div class="dock-title-row">
                   <div class="dock-title">
                     {currentTrack()?.title ?? "Not Playing"}
@@ -8542,7 +8549,10 @@ Full text: https://github.com/dapaaa07/FungChord/blob/main/LICENSE`}</pre>
                       type="button"
                       class="dock-icon-btn dock-more-btn"
                       title="Track Options"
-                      onClick={(e) => currentTrack() && openTrackMenu(currentTrack()!, e)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        currentTrack() && openTrackMenu(currentTrack()!, e);
+                      }}
                     >
                       <MoreDotsIcon size={14} />
                     </button>

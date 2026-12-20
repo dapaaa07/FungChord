@@ -4446,47 +4446,100 @@ input[type="search"] {
   display: none;
 }
 
-@media (max-width: 768px) {
+@media (max-width: 900px) {
+  html,
+  body,
+  #root,
+  .astra-workspace,
+  .workspace-stage {
+    max-width: 100%;
+    overflow-x: hidden;
+  }
+
   .astra-sidebar,
   .sidebar-collapse-btn,
   .dock-right,
-  .dock-scrub {
+  .dock-scrub,
+  .shortcuts-help-btn,
+  .fullscreen-header-meta .meta-badge {
     display: none !important;
   }
 
-  .astra-shell {
-    flex-direction: column;
-  }
-
-  .astra-content {
-    padding: calc(10px + env(safe-area-inset-top, 0px)) 14px 144px;
+  .astra-shell,
+  .astra-shell.sidebar-collapsed {
+    grid-template-columns: minmax(0, 1fr) !important;
+    grid-template-rows: minmax(0, 1fr);
   }
 
   .astra-topbar {
-    padding: 8px 14px;
-    padding-top: calc(8px + env(safe-area-inset-top, 0px));
+    height: auto;
+    min-height: calc(50px + env(safe-area-inset-top, 0px));
+    padding: calc(6px + env(safe-area-inset-top, 0px)) 12px 8px;
+    gap: 8px;
+  }
+
+  .topbar-left {
+    min-width: 0;
+    gap: 8px;
+  }
+
+  .topbar-title-group {
+    min-width: 0;
+  }
+
+  .topbar-title-group h1 {
+    font-size: 15px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .topbar-actions {
+    flex-shrink: 0;
+    gap: 6px;
+  }
+
+  .panel-toggle-btn {
+    padding: 5px 10px;
+    font-size: 11.5px;
+  }
+
+  .main-scroll,
+  .main-scroll.home-with-glass-panel {
+    padding: calc(62px + env(safe-area-inset-top, 0px)) 14px calc(138px + env(safe-area-inset-bottom, 0px)) !important;
+    overflow-x: hidden;
   }
 
   .floating-dock-anchor {
     bottom: calc(62px + env(safe-area-inset-bottom, 0px));
-    left: 10px;
-    right: 10px;
+    left: 8px;
+    right: 8px;
     padding: 0;
   }
 
   .floating-player-dock {
+    display: flex !important;
+    grid-template-columns: none !important;
     width: 100%;
     max-width: none;
     height: 60px;
-    padding: 8px 12px;
+    padding: 8px 10px;
     border-radius: 16px;
     justify-content: space-between;
-    gap: 10px;
+    align-items: center;
+    gap: 8px;
   }
 
   .dock-left {
     flex: 1;
     min-width: 0;
+    gap: 10px;
+  }
+
+  .dock-art-btn {
+    width: 42px;
+    height: 42px;
+    border-radius: 8px;
   }
 
   .dock-center {
@@ -4494,7 +4547,7 @@ input[type="search"] {
   }
 
   .dock-controls {
-    gap: 8px;
+    gap: 4px;
   }
 
   .mobile-bottom-nav {
@@ -4508,14 +4561,14 @@ input[type="search"] {
     display: grid;
     grid-template-columns: repeat(5, 1fr);
     align-items: center;
-    background: var(--liquid-topbar-bg, rgba(16, 16, 20, 0.86));
+    background: var(--liquid-topbar-bg, rgba(16, 16, 20, 0.9));
     border-top: 1px solid rgba(255, 255, 255, 0.1);
     backdrop-filter: blur(24px) saturate(160%);
     -webkit-backdrop-filter: blur(24px) saturate(160%);
   }
 
   :root[data-theme="light"] .mobile-bottom-nav {
-    background: rgba(250, 250, 252, 0.9);
+    background: rgba(250, 250, 252, 0.92);
     border-top-color: rgba(0, 0, 0, 0.08);
   }
 
@@ -4532,42 +4585,194 @@ input[type="search"] {
     font-size: 10.5px;
     font-weight: 600;
     cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
   }
 
   .mobile-nav-btn.active {
     color: var(--nav-accent, #facc15);
   }
 
-  .artist-hero-top {
-    flex-direction: column;
-    text-align: center;
+  .astra-sidepanel {
+    position: fixed;
+    top: calc(50px + env(safe-area-inset-top, 0px));
+    left: 0;
+    right: 0;
+    bottom: calc(124px + env(safe-area-inset-bottom, 0px));
+    width: 100%;
+    z-index: 45;
+    border-left: none;
   }
 
+  .home-hero h2,
+  .library-heading,
+  .settings-heading {
+    font-size: 24px;
+  }
+
+  .track-card {
+    width: 140px;
+  }
+
+  .track-card-art-wrap {
+    width: 140px;
+    height: 140px;
+  }
+
+  .astra-grid-2,
+  .songs-matrix-grid,
   .artist-songs-matrix,
-  .matrix-grid {
+  .matrix-grid,
+  .top-picks-grid,
+  .playlist-banner-grid,
+  .videos-wrap-grid,
+  .search-hero-grid,
+  .search-hero-split,
+  .artist-top-split {
     grid-template-columns: 1fr !important;
   }
 
   .library-cards-grid,
   .moods-grid,
-  .artist-circle-grid {
+  .artist-circle-grid,
+  .find-mood-grid,
+  .stats-bento-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
-  }
-
-  .search-hero-split {
-    grid-template-columns: 1fr !important;
-  }
-
-  .eq-grid {
-    grid-template-columns: repeat(5, 1fr);
     gap: 10px;
   }
 
-  .astra-sidepanel {
-    position: fixed;
-    inset: 0;
-    bottom: calc(58px + env(safe-area-inset-bottom, 0px));
+  .library-header-row,
+  .library-header-left,
+  .library-header-right,
+  .settings-header-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .library-tabs {
+    display: flex;
     width: 100%;
-    z-index: 880;
+    overflow-x: auto;
+  }
+
+  .library-tabs button {
+    flex: 1 0 auto;
+    padding: 6px 10px;
+  }
+
+  .library-search-pill,
+  .settings-search-pill {
+    width: 100%;
+  }
+
+  .search-filter-bar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: 4px;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .filter-pill {
+    flex-shrink: 0;
+  }
+
+  .artist-hero-top,
+  .artist-hero-inner {
+    flex-direction: column;
+    text-align: center;
+    align-items: center;
+  }
+
+  .artist-hero-avatar {
+    width: 132px;
+    height: 132px;
+  }
+
+  .artist-hero-name {
+    font-size: 26px;
+  }
+
+  .eq-grid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .kv-row {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .fullscreen-overlay {
+    overflow-y: auto;
+    overflow-x: hidden;
+  }
+
+  .fullscreen-header {
+    padding: calc(12px + env(safe-area-inset-top, 0px)) 16px 8px;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .fullscreen-classic-grid {
+    grid-template-columns: 1fr;
+    gap: 20px;
+    padding: 12px 18px 28px;
+    overflow-y: auto;
+  }
+
+  .fullscreen-art-frame,
+  .fullscreen-art-frame.large {
+    width: min(260px, 68vw);
+    height: min(260px, 68vw);
+  }
+
+  .fullscreen-track-meta h2 {
+    font-size: 19px;
+    text-align: center;
+  }
+
+  .fullscreen-track-meta p {
+    font-size: 13.5px;
+    text-align: center;
+  }
+
+  .fullscreen-transport {
+    gap: 16px;
+  }
+
+  .fullscreen-right-lyrics {
+    min-height: 280px;
+  }
+
+  .fullscreen-centered-stage,
+  .fullscreen-video-stage {
+    padding: 12px 18px 28px;
+  }
+
+  .addon-modal-card,
+  .song-info-modal,
+  .shortcuts-modal,
+  .spotlight-modal {
+    width: calc(100vw - 24px);
+    max-width: none;
+    max-height: 82vh;
+  }
+
+  .track-ctx-menu {
+    max-width: calc(100vw - 20px);
+  }
+
+  .update-toast-card {
+    top: calc(10px + env(safe-area-inset-top, 0px));
+    left: 12px;
+    right: 12px;
+    width: auto;
+    max-width: none;
+  }
+
+  .action-toast {
+    bottom: calc(134px + env(safe-area-inset-bottom, 0px));
+    max-width: calc(100vw - 24px);
+    text-align: center;
   }
 }

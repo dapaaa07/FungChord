@@ -1,0 +1,6 @@
+{
+  "default": "fungchord-master.svg",
+  "bg_color": "#FACC15",
+  "android_fg": "fungchord-android-fg.svg",
+  "android_fg_scale": 88
+}

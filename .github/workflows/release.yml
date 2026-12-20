@@ -160,6 +160,12 @@ jobs:
       - name: Initialize Tauri Android Gradle project
         run: npx tauri android init --ci --skip-targets-install
 
+      - name: Sync FungChord Android Launcher Icons into Gradle res/
+        run: |
+          cp -r src-tauri/icons/android/* src-tauri/gen/android/app/src/main/res/
+          cat src-tauri/gen/android/app/src/main/res/values/ic_launcher_background.xml
+          find src-tauri/gen/android/app/src/main/res -maxdepth 2 -name "ic_launcher*" | sort
+
       - name: Patch AndroidManifest for localhost StreamProxy & audio permissions
         run: |
           python3 - <<'EOF'

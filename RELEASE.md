@@ -1,17 +1,16 @@
-# FungChord Desktop & Android v0.1.1
+# FungChord Desktop & Android v0.1.2
 
-Release **v0.1.1** brings **FungChord for Android (ARM64 APK)** alongside persistent encrypted Windows login sessions and Auto-Updater support!
+Release **v0.1.2** brings full mobile responsive layout fixes, the official **FungChord** yellow-black launcher icon across Windows & Android APK, GNU GPL-3.0 licensing, and an upgraded **About FungChord** page.
 
-## What's New in v0.1.1
-- **FungChord for Android (`FungChord_0.1.1_android_arm64.apk`, ~5.3 MiB)**:
-  - Shares the exact Rust core (`bitchord-core` `StreamProxy`, `ListenTogether`, `CrossControl`, `bitchord-innertube` YouTube Music / JioSaavn / Lyrics / Spotify) with a responsive mobile *Visual Astra* Liquid Glass interface.
-  - Bottom Navigation Bar (`Home`, `New`, `Search`, `Library`, `Settings`), floating mobile mini-player, touch-friendly grids, and native Android **`MediaSession`** playback controls (lockscreen, notification shade, Bluetooth headsets).
-- **Persistent Login Sessions (Windows DPAPI & Android Local Storage)**:
-  - Google (YouTube Music) and Spotify (`sp_dc`) sessions now persist securely across app restarts via Windows DPAPI encryption (`%LOCALAPPDATA%\FungChord\auth_session.dat`) and Android `app_local_data_dir()`, plus WebView2 cookie hydration and popup auto-capture.
-- **GitHub Releases Auto-Updater**:
-  - Automatically checks GitHub Releases on launch, notifies when a newer version is available (ON by default, toggleable in Settings), and downloads & launches upgrades automatically.
+## What's New in v0.1.2
+- **Android Mobile Responsive UI (`max-width: 900px`)**:
+  - Fixed grid shell collapsing the desktop sidebar column (`grid-template-columns: minmax(0, 1fr)`), full-width Apple Music mobile mini-player dock (`display: flex`) with tap-to-open Fullscreen Now Playing, mobile scroll margins (`safe-area-inset-*`), responsive 1–2 column Home/Search/Library/Artist/Settings/Fullscreen Now Playing layouts, and mobile Lyrics / Up Next sheet.
+- **Official FungChord App Icon (Windows & Android APK)**:
+  - Replaced placeholder icons across `src-tauri/icons` (`.ico`, `.png`, Windows Store tiles, and Android `mipmap-*` + `#FACC15` adaptive icon background) and synced them directly into the Android Gradle build.
+- **GNU GPL v3.0 License & Upgraded About FungChord**:
+  - Added full [`LICENSE`](https://github.com/dapaaa07/FungChord/blob/main/LICENSE) (`GPL-3.0-only`), BitChord / BitChord Desktop Revived credits, bundle license metadata, and interactive GPL-3.0 notice inside **Settings → About FungChord**.
 
 ## Downloads
-- **Windows x64 Setup (Recommended)**: `FungChord_0.1.1_x64-setup.exe`
-- **Windows x64 MSI**: `FungChord_0.1.1_x64_en-US.msi`
-- **Android ARM64 APK**: `FungChord_0.1.1_android_arm64.apk`
+- **Android ARM64 APK**: `FungChord_0.1.2_android_arm64.apk`
+- **Windows x64 Setup (Recommended)**: `FungChord_0.1.2_x64-setup.exe`
+- **Windows x64 MSI**: `FungChord_0.1.2_x64_en-US.msi`

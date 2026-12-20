@@ -58,6 +58,241 @@ struct AppState {
     cross_server: Arc<CrossControlServer>,
     minimize_to_tray: Arc<AtomicBool>,
     media_keys_enabled: Arc<AtomicBool>,
+    yt_explicit_signout: Arc<AtomicBool>,
+    sp_explicit_signout: Arc<AtomicBool>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PersistedAuthSession {
+    youtube_cookie: Option<String>,
+    account_profile: Option<AccountProfile>,
+    spotify_cookie: Option<String>,
+    #[serde(default)]
+    yt_explicit_signout: bool,
+    #[serde(default)]
+    sp_explicit_signout: bool,
+}
+
+fn auth_session_file_path() -> PathBuf {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    base.join("FungChord").join("auth_session.dat")
+}
+
+#[cfg(target_os = "windows")]
+fn dpapi_protect(plain: &[u8]) -> Option<Vec<u8>> {
+    #[repr(C)]
+    struct DataBlob {
+        cb_data: u32,
+        pb_data: *mut u8,
+    }
+    #[link(name = "crypt32")]
+    unsafe extern "system" {
+        fn CryptProtectData(
+            p_data_in: *const DataBlob,
+            sz_data_descr: *const u16,
+            p_optional_entropy: *const DataBlob,
+            pv_reserved: *mut core::ffi::c_void,
+            p_prompt_struct: *mut core::ffi::c_void,
+            dw_flags: u32,
+            p_data_out: *mut DataBlob,
+        ) -> i32;
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn LocalFree(h_mem: *mut core::ffi::c_void) -> *mut core::ffi::c_void;
+    }
+    const CRYPTPROTECT_UI_FORBIDDEN: u32 = 0x1;
+    let in_blob = DataBlob {
+        cb_data: plain.len() as u32,
+        pb_data: plain.as_ptr() as *mut u8,
+    };
+    let mut out_blob = DataBlob {
+        cb_data: 0,
+        pb_data: std::ptr::null_mut(),
+    };
+    let ok = unsafe {
+        CryptProtectData(
+            &in_blob,
+            std::ptr::null(),
+            std::ptr::null(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &mut out_blob,
+        ) != 0
+    };
+    if !ok || out_blob.pb_data.is_null() {
+        return None;
+    }
+    let slice = unsafe { std::slice::from_raw_parts(out_blob.pb_data, out_blob.cb_data as usize) };
+    let out = slice.to_vec();
+    unsafe {
+        LocalFree(out_blob.pb_data as *mut core::ffi::c_void);
+    }
+    Some(out)
+}
+
+#[cfg(target_os = "windows")]
+fn dpapi_unprotect(cipher: &[u8]) -> Option<Vec<u8>> {
+    #[repr(C)]
+    struct DataBlob {
+        cb_data: u32,
+        pb_data: *mut u8,
+    }
+    #[link(name = "crypt32")]
+    unsafe extern "system" {
+        fn CryptUnprotectData(
+            p_data_in: *const DataBlob,
+            ppsz_data_descr: *mut *mut u16,
+            p_optional_entropy: *const DataBlob,
+            pv_reserved: *mut core::ffi::c_void,
+            p_prompt_struct: *mut core::ffi::c_void,
+            dw_flags: u32,
+            p_data_out: *mut DataBlob,
+        ) -> i32;
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn LocalFree(h_mem: *mut core::ffi::c_void) -> *mut core::ffi::c_void;
+    }
+    const CRYPTPROTECT_UI_FORBIDDEN: u32 = 0x1;
+    let in_blob = DataBlob {
+        cb_data: cipher.len() as u32,
+        pb_data: cipher.as_ptr() as *mut u8,
+    };
+    let mut out_blob = DataBlob {
+        cb_data: 0,
+        pb_data: std::ptr::null_mut(),
+    };
+    let ok = unsafe {
+        CryptUnprotectData(
+            &in_blob,
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &mut out_blob,
+        ) != 0
+    };
+    if !ok || out_blob.pb_data.is_null() {
+        return None;
+    }
+    let slice = unsafe { std::slice::from_raw_parts(out_blob.pb_data, out_blob.cb_data as usize) };
+    let out = slice.to_vec();
+    unsafe {
+        LocalFree(out_blob.pb_data as *mut core::ffi::c_void);
+    }
+    Some(out)
+}
+
+#[cfg(not(target_os = "windows"))]
+fn dpapi_protect(plain: &[u8]) -> Option<Vec<u8>> {
+    Some(plain.to_vec())
+}
+
+#[cfg(not(target_os = "windows"))]
+fn dpapi_unprotect(cipher: &[u8]) -> Option<Vec<u8>> {
+    Some(cipher.to_vec())
+}
+
+fn load_persisted_auth_session() -> PersistedAuthSession {
+    let path = auth_session_file_path();
+    let Ok(raw) = std::fs::read(&path) else {
+        return PersistedAuthSession::default();
+    };
+    if let Some(rest) = raw.strip_prefix(b"DPAPI1:") {
+        if let Some(plain) = dpapi_unprotect(rest) {
+            if let Ok(parsed) = serde_json::from_slice::<PersistedAuthSession>(&plain) {
+                return parsed;
+            }
+        }
+    }
+    serde_json::from_slice::<PersistedAuthSession>(&raw).unwrap_or_default()
+}
+
+fn write_persisted_auth_session_sync(session: &PersistedAuthSession) {
+    let path = auth_session_file_path();
+    if session.youtube_cookie.is_none()
+        && session.spotify_cookie.is_none()
+        && session.account_profile.is_none()
+        && !session.yt_explicit_signout
+        && !session.sp_explicit_signout
+    {
+        let _ = std::fs::remove_file(&path);
+        return;
+    }
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let Ok(json) = serde_json::to_vec(session) else {
+        return;
+    };
+    let payload = if let Some(enc) = dpapi_protect(&json) {
+        let mut buf = Vec::with_capacity(7 + enc.len());
+        buf.extend_from_slice(b"DPAPI1:");
+        buf.extend_from_slice(&enc);
+        buf
+    } else {
+        json
+    };
+    let _ = std::fs::write(&path, payload);
+}
+
+async fn save_persisted_auth_session(state: &AppState) {
+    let snap = PersistedAuthSession {
+        youtube_cookie: state.youtube_cookie.read().await.clone(),
+        account_profile: state.account_profile.read().await.clone(),
+        spotify_cookie: state.spotify_cookie.read().await.clone(),
+        yt_explicit_signout: state.yt_explicit_signout.load(Ordering::Relaxed),
+        sp_explicit_signout: state.sp_explicit_signout.load(Ordering::Relaxed),
+    };
+    write_persisted_auth_session_sync(&snap);
+}
+
+fn extract_yt_cookie_from_webview(window: &tauri::WebviewWindow) -> Option<String> {
+    let mut map = HashMap::<String, String>::new();
+    for raw_url in ["https://music.youtube.com/", "https://www.youtube.com/"] {
+        if let Ok(u) = raw_url.parse::<tauri::Url>() {
+            if let Ok(cookies) = window.cookies_for_url(u) {
+                for c in cookies {
+                    if !c.value().is_empty() {
+                        map.entry(c.name().to_string())
+                            .or_insert_with(|| c.value().to_string());
+                    }
+                }
+            }
+        }
+    }
+    let header = map
+        .into_iter()
+        .map(|(k, v)| format!("{k}={v}"))
+        .collect::<Vec<_>>()
+        .join("; ");
+    if extract_sapisid(&header).is_some() {
+        Some(header)
+    } else {
+        None
+    }
+}
+
+fn extract_spotify_sp_dc_from_webview(window: &tauri::WebviewWindow) -> Option<String> {
+    for raw_url in ["https://open.spotify.com/", "https://accounts.spotify.com/"] {
+        if let Ok(u) = raw_url.parse::<tauri::Url>() {
+            if let Ok(cookies) = window.cookies_for_url(u) {
+                if let Some(found) = cookies
+                    .into_iter()
+                    .find(|c| c.name() == "sp_dc" && !c.value().is_empty())
+                {
+                    return Some(found.value().to_string());
+                }
+            }
+        }
+    }
+    None
 }
 
 #[derive(Debug, Serialize)]
@@ -358,12 +593,16 @@ async fn spotify_set_cookie(
     let clean = sp_dc.trim().to_string();
     if clean.is_empty() {
         *state.spotify_cookie.write().await = None;
+        state.sp_explicit_signout.store(true, Ordering::Relaxed);
+        save_persisted_auth_session(&state).await;
         return Ok(SpotifySessionStatus {
             connected: false,
             sp_dc: None,
         });
     }
     *state.spotify_cookie.write().await = Some(clean);
+    state.sp_explicit_signout.store(false, Ordering::Relaxed);
+    save_persisted_auth_session(&state).await;
     Ok(SpotifySessionStatus {
         connected: true,
         sp_dc: None,
@@ -397,20 +636,13 @@ async fn spotify_complete_signin(
     let window = app
         .get_webview_window("spotify-signin")
         .ok_or_else(|| "Spotify sign-in window is not open yet.".to_string())?;
-    let target_url: tauri::Url = "https://open.spotify.com/"
-        .parse()
-        .map_err(|e| format!("invalid URL: {e}"))?;
-    let cookies = window
-        .cookies_for_url(target_url)
-        .map_err(|e| format!("failed reading WebView2 cookies: {e}"))?;
-    let sp_dc = cookies
-        .into_iter()
-        .find(|c| c.name() == "sp_dc")
-        .map(|c| c.value().to_string())
-        .filter(|v| !v.is_empty())
-        .ok_or_else(|| "Spotify login cookie (sp_dc) not found yet. Finish logging in first.".to_string())?;
+    let sp_dc = extract_spotify_sp_dc_from_webview(&window).ok_or_else(|| {
+        "Spotify login cookie (sp_dc) not found yet. Finish logging in first.".to_string()
+    })?;
 
     *state.spotify_cookie.write().await = Some(sp_dc.clone());
+    state.sp_explicit_signout.store(false, Ordering::Relaxed);
+    save_persisted_auth_session(&state).await;
     let _ = window.close();
     Ok(SpotifySessionStatus {
         connected: true,
@@ -421,6 +653,8 @@ async fn spotify_complete_signin(
 #[tauri::command]
 async fn spotify_signout(state: State<'_, AppState>) -> Result<SpotifySessionStatus, String> {
     *state.spotify_cookie.write().await = None;
+    state.sp_explicit_signout.store(true, Ordering::Relaxed);
+    save_persisted_auth_session(&state).await;
     Ok(SpotifySessionStatus {
         connected: false,
         sp_dc: None,
@@ -630,25 +864,12 @@ async fn yt_complete_signin(
         .get_webview_window("yt-signin")
         .ok_or_else(|| "Jendela login belum terbuka. Klik 'Sign in YouTube' dulu.".to_string())?;
 
-    let target_url: tauri::Url = "https://music.youtube.com/"
-        .parse()
-        .map_err(|e| format!("invalid URL: {e}"))?;
-
-    let cookies = window
-        .cookies_for_url(target_url)
-        .map_err(|e| format!("gagal membaca cookie WebView2: {e}"))?;
-
-    let cookie_header = cookies
-        .into_iter()
-        .map(|c| format!("{}={}", c.name(), c.value()))
-        .collect::<Vec<_>>()
-        .join("; ");
-
-    if extract_sapisid(&cookie_header).is_none() {
-        return Err("Belum terdeteksi login Google/YouTube Music (cookie SAPISID belum ada). Selesaikan login di jendela terlebih dahulu.".to_string());
-    }
+    let cookie_header = extract_yt_cookie_from_webview(&window).ok_or_else(|| {
+        "Belum terdeteksi login Google/YouTube Music (cookie SAPISID belum ada). Selesaikan login di jendela terlebih dahulu.".to_string()
+    })?;
 
     *state.youtube_cookie.write().await = Some(cookie_header.clone());
+    state.yt_explicit_signout.store(false, Ordering::Relaxed);
     // Refresh visitorData cleanly after sign-in.
     *state.visitor_data.write().await = None;
     let _ = window.close();
@@ -661,6 +882,7 @@ async fn yt_complete_signin(
         .ok()
         .flatten();
     *state.account_profile.write().await = profile.clone();
+    save_persisted_auth_session(&state).await;
 
     Ok(YtSessionStatus {
         signed_in: true,
@@ -675,6 +897,8 @@ async fn yt_signout(state: State<'_, AppState>) -> Result<YtSessionStatus, Strin
     *state.youtube_cookie.write().await = None;
     *state.visitor_data.write().await = None;
     *state.account_profile.write().await = None;
+    state.yt_explicit_signout.store(true, Ordering::Relaxed);
+    save_persisted_auth_session(&state).await;
     Ok(YtSessionStatus {
         signed_in: false,
         has_sapisid: false,
@@ -2432,6 +2656,7 @@ pub fn run() {
     let (cross_server, mut cross_cmd_rx) = CrossControlServer::new();
     let minimize_to_tray = Arc::new(AtomicBool::new(false));
     let media_keys_enabled = Arc::new(AtomicBool::new(true));
+    let persisted_auth = load_persisted_auth_session();
 
     let app_state = AppState {
         stream_proxy: Arc::new(stream_proxy),
@@ -2439,26 +2664,68 @@ pub fn run() {
         innertube: Arc::new(innertube),
         botguard: Arc::new(botguard),
         visitor_data: Arc::new(RwLock::new(None)),
-        youtube_cookie: Arc::new(RwLock::new(None)),
-        spotify_cookie: Arc::new(RwLock::new(None)),
-        account_profile: Arc::new(RwLock::new(None)),
+        youtube_cookie: Arc::new(RwLock::new(persisted_auth.youtube_cookie.clone())),
+        spotify_cookie: Arc::new(RwLock::new(persisted_auth.spotify_cookie.clone())),
+        account_profile: Arc::new(RwLock::new(persisted_auth.account_profile.clone())),
         botguard_lock: Arc::new(Mutex::new(())),
         party_client,
         party_host: Arc::new(Mutex::new(None)),
         cross_server,
         minimize_to_tray: Arc::clone(&minimize_to_tray),
         media_keys_enabled: Arc::clone(&media_keys_enabled),
+        yt_explicit_signout: Arc::new(AtomicBool::new(persisted_auth.yt_explicit_signout)),
+        sp_explicit_signout: Arc::new(AtomicBool::new(persisted_auth.sp_explicit_signout)),
     };
 
     tauri::Builder::default()
         .manage(app_state)
         .on_window_event(|window, event| {
-            if window.label() == "main" {
+            let label = window.label();
+            if label == "main" {
                 if let WindowEvent::CloseRequested { api, .. } = event {
                     let st = window.state::<AppState>();
                     if st.minimize_to_tray.load(Ordering::Relaxed) {
                         api.prevent_close();
                         let _ = window.hide();
+                    }
+                }
+            } else if label == "yt-signin" {
+                if matches!(event, WindowEvent::CloseRequested { .. }) {
+                    let app_handle = window.app_handle().clone();
+                    if let Some(wv) = app_handle.get_webview_window("yt-signin") {
+                        if let Some(cookie_header) = extract_yt_cookie_from_webview(&wv) {
+                            tauri::async_runtime::spawn(async move {
+                                let st = app_handle.state::<AppState>();
+                                *st.youtube_cookie.write().await = Some(cookie_header.clone());
+                                st.yt_explicit_signout.store(false, Ordering::Relaxed);
+                                *st.visitor_data.write().await = None;
+                                let vd = ensure_visitor_data(&st, false).await.ok();
+                                let profile = st
+                                    .innertube
+                                    .fetch_account_profile(vd.as_deref(), &cookie_header)
+                                    .await
+                                    .ok()
+                                    .flatten();
+                                *st.account_profile.write().await = profile;
+                                save_persisted_auth_session(&st).await;
+                                let _ = app_handle.emit("auth://updated", "youtube");
+                            });
+                        }
+                    }
+                }
+            } else if label == "spotify-signin" {
+                if matches!(event, WindowEvent::CloseRequested { .. }) {
+                    let app_handle = window.app_handle().clone();
+                    if let Some(wv) = app_handle.get_webview_window("spotify-signin") {
+                        if let Some(sp_dc) = extract_spotify_sp_dc_from_webview(&wv) {
+                            tauri::async_runtime::spawn(async move {
+                                let st = app_handle.state::<AppState>();
+                                *st.spotify_cookie.write().await = Some(sp_dc);
+                                st.sp_explicit_signout.store(false, Ordering::Relaxed);
+                                save_persisted_auth_session(&st).await;
+                                let _ = app_handle.emit("auth://updated", "spotify");
+                            });
+                        }
                     }
                 }
             }
@@ -2467,6 +2734,47 @@ pub fn run() {
             // Keep Tokio runtime alive for the lifetime of the Tauri application.
             let rt_handle = runtime.handle().clone();
             app.manage(runtime);
+
+            // Hydrate missing cookies from persistent WebView2 store if user signed in previously
+            if let Some(main_win) = app.get_webview_window("main") {
+                let maybe_yt = extract_yt_cookie_from_webview(&main_win);
+                let maybe_sp = extract_spotify_sp_dc_from_webview(&main_win);
+                if maybe_yt.is_some() || maybe_sp.is_some() {
+                    let app_handle = app.handle().clone();
+                    rt_handle.spawn(async move {
+                        let st = app_handle.state::<AppState>();
+                        let mut changed = false;
+                        if st.youtube_cookie.read().await.is_none()
+                            && !st.yt_explicit_signout.load(Ordering::Relaxed)
+                        {
+                            if let Some(cookie_header) = maybe_yt {
+                                *st.youtube_cookie.write().await = Some(cookie_header.clone());
+                                let vd = ensure_visitor_data(&st, false).await.ok();
+                                let profile = st
+                                    .innertube
+                                    .fetch_account_profile(vd.as_deref(), &cookie_header)
+                                    .await
+                                    .ok()
+                                    .flatten();
+                                *st.account_profile.write().await = profile;
+                                changed = true;
+                            }
+                        }
+                        if st.spotify_cookie.read().await.is_none()
+                            && !st.sp_explicit_signout.load(Ordering::Relaxed)
+                        {
+                            if let Some(sp_dc) = maybe_sp {
+                                *st.spotify_cookie.write().await = Some(sp_dc);
+                                changed = true;
+                            }
+                        }
+                        if changed {
+                            save_persisted_auth_session(&st).await;
+                            let _ = app_handle.emit("auth://updated", "startup");
+                        }
+                    });
+                }
+            }
 
             let cross_handle = app.handle().clone();
             rt_handle.spawn(async move {

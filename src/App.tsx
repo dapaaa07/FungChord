@@ -2241,19 +2241,19 @@ export function App() {
       setYtAccountName(ytSt.accountName ?? null);
       setYtAccountAvatar(ytSt.avatarUrl ?? null);
 
+      let sp = await spotifySessionStatus();
       const savedSpDc = localStorage.getItem("bitchord_spotify_spdc");
-      if (savedSpDc) {
-        const sp = await spotifySetCookie(savedSpDc);
-        setSpotifyConnected(sp.connected);
-        if (sp.connected) {
+      if (sp.connected) {
+        setSpotifyConnected(true);
+        spotifyGetPlaylists().then(setSpotifyPlaylists).catch(() => {});
+      } else if (savedSpDc) {
+        const spRes = await spotifySetCookie(savedSpDc);
+        setSpotifyConnected(spRes.connected);
+        if (spRes.connected) {
           spotifyGetPlaylists().then(setSpotifyPlaylists).catch(() => {});
         }
       } else {
-        const sp = await spotifySessionStatus();
-        setSpotifyConnected(sp.connected);
-        if (sp.connected) {
-          spotifyGetPlaylists().then(setSpotifyPlaylists).catch(() => {});
-        }
+        setSpotifyConnected(false);
       }
       if (discordEnabled()) {
         const dr = await discordProbeIpc();
@@ -2590,6 +2590,26 @@ export function App() {
     const unlistenUpdaterPromise = listen<UpdateProgressEvent>("updater://progress", (ev) => {
       if (ev.payload) setUpdateProgress(ev.payload);
     });
+    const unlistenAuthPromise = listen<string>("auth://updated", async (ev) => {
+      try {
+        const [ytSt, sp] = await Promise.all([ytSessionStatus(), spotifySessionStatus()]);
+        setYtSignedIn(ytSt.signedIn);
+        setYtAccountName(ytSt.accountName ?? null);
+        setYtAccountAvatar(ytSt.avatarUrl ?? null);
+        if (ytSt.signedIn && (ev.payload === "youtube" || ev.payload === "startup")) {
+          setYtSigninAwaiting(false);
+          void loadHome();
+          void loadSearchBrowse(true);
+        }
+        setSpotifyConnected(sp.connected);
+        if (sp.connected) {
+          setSpotifySigninAwaiting(false);
+          spotifyGetPlaylists().then(setSpotifyPlaylists).catch(() => {});
+        }
+      } catch {
+        // Ignore transient startup auth sync error
+      }
+    });
 
     onCleanup(() => {
       disposed = true;
@@ -2600,6 +2620,7 @@ export function App() {
       void unlistenMediaKeyPromise.then((unlisten) => unlisten());
       void unlistenCrossPromise.then((unlisten) => unlisten());
       void unlistenUpdaterPromise.then((unlisten) => unlisten());
+      void unlistenAuthPromise.then((unlisten) => unlisten());
     });
   });
 

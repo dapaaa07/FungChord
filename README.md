@@ -6,10 +6,10 @@
 
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-09090b?style=flat-square&logo=windows)](https://github.com/dapaaa07/FungChord/releases)
 [![Installer Size](https://img.shields.io/badge/installer-5.05%20MiB%20(.exe)-facc15?style=flat-square)](https://github.com/dapaaa07/FungChord/releases)
-[![License](https://img.shields.io/badge/license-GPL--3.0-27272a?style=flat-square)](https://github.com/dapaaa07/FungChord/blob/rust-rewrite/LICENSE)
+[![License](https://img.shields.io/badge/license-GPL--3.0-27272a?style=flat-square)](https://github.com/dapaaa07/FungChord/blob/main/LICENSE)
 [![Release](https://img.shields.io/github/v/release/dapaaa07/FungChord?style=flat-square&color=facc15)](https://github.com/dapaaa07/FungChord/releases)
 
-**[Download Latest Release](https://github.com/dapaaa07/FungChord/releases)** · **[Release Notes](https://github.com/dapaaa07/FungChord/blob/rust-rewrite/RELEASE.md)** · **[Report an Issue](https://github.com/dapaaa07/FungChord/issues)**
+**[Download Latest Release](https://github.com/dapaaa07/FungChord/releases)** · **[Release Notes](https://github.com/dapaaa07/FungChord/blob/main/RELEASE.md)** · **[Report an Issue](https://github.com/dapaaa07/FungChord/issues)**
 
 </div>
 

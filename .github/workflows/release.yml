@@ -144,9 +144,13 @@ jobs:
           yes | "$SDKMANAGER" --licenses >/dev/null || true
           "$SDKMANAGER" "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
           NDK_PATH="$ANDROID_HOME/ndk/27.2.12479018"
+          SYSROOT="$NDK_PATH/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
+          CLANG_RES=$(find "$NDK_PATH/toolchains/llvm/prebuilt/linux-x86_64/lib/clang" -maxdepth 1 -mindepth 1 -type d | head -n 1)
+          LIBCLANG_DIR=$(dirname "$(find /usr/lib/llvm-* -name 'libclang.so*' 2>/dev/null | head -n 1)")
           echo "NDK_HOME=$NDK_PATH" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_HOME=$NDK_PATH" >> "$GITHUB_ENV"
-          echo "BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android=--sysroot=$NDK_PATH/toolchains/llvm/prebuilt/linux-x86_64/sysroot" >> "$GITHUB_ENV"
+          echo "LIBCLANG_PATH=$LIBCLANG_DIR" >> "$GITHUB_ENV"
+          echo "BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android=--target=aarch64-linux-android24 --sysroot=$SYSROOT -isystem $CLANG_RES/include -isystem $SYSROOT/usr/include -isystem $SYSROOT/usr/include/aarch64-linux-android" >> "$GITHUB_ENV"
 
       - name: Install frontend dependencies & build web bundle
         run: |
@@ -178,7 +182,16 @@ jobs:
       - name: Build Signed Android ARM64 APK
         id: build_apk
         run: |
-          npx tauri android build --apk --target aarch64 --ci
+          set +e
+          npx tauri android build --apk --target aarch64 --ci 2>&1 | tee /tmp/android-build.log
+          rc=${PIPESTATUS[0]}
+          set -e
+          if [ "$rc" -ne 0 ]; then
+            grep -E "error(\[|:)|FAILED|panicked at" /tmp/android-build.log | head -n 15 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            exit "$rc"
+          fi
           mkdir -p release-apk
           VER=$(node -p "require('./src-tauri/tauri.conf.json').version")
           RAW_APK=$(find src-tauri/gen/android/app/build/outputs/apk -type f -name "*release*.apk" | head -n 1)

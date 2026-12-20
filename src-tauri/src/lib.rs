@@ -3,10 +3,9 @@ use bitchord_audio::{
     DspSettings, PlayRequest, PlayTarget,
 };
 use bitchord_core::{
-    AudioOutputMode, CrossControlCommand, CrossControlPlaybackSnapshot, CrossControlServer,
-    CrossControlStatus, EngineStatus, JoinPartyRequest, ListenTogetherClient, LocalHostStatus,
-    PartyHostServer, PartySessionView, ProxyStreamSpec, StreamProxy, TrackProbeResult,
-    DEFAULT_CROSS_CONTROL_PORT,
+    AudioOutputMode, CrossControlPlaybackSnapshot, CrossControlServer, CrossControlStatus,
+    EngineStatus, JoinPartyRequest, ListenTogetherClient, LocalHostStatus, PartyHostServer,
+    PartySessionView, ProxyStreamSpec, StreamProxy, TrackProbeResult, DEFAULT_CROSS_CONTROL_PORT,
 };
 use bitchord_innertube::{
     client::extract_sapisid, fetch_lyrics_with_providers, fetch_spotify_playlist_tracks,
@@ -982,6 +981,63 @@ struct PerfTrimResult {
     working_set_trimmed: bool,
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ProcessPerfMetrics {
+    working_set_mb: f64,
+    peak_working_set_mb: f64,
+    private_mb: f64,
+    uptime_secs: u64,
+}
+
+static APP_STARTED_AT: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
+#[cfg(target_os = "windows")]
+fn read_windows_process_memory() -> (f64, f64, f64) {
+    #[repr(C)]
+    #[derive(Default)]
+    struct ProcessMemoryCountersEx {
+        cb: u32,
+        page_fault_count: u32,
+        peak_working_set_size: usize,
+        working_set_size: usize,
+        quota_peak_paged_pool_usage: usize,
+        quota_paged_pool_usage: usize,
+        quota_peak_non_paged_pool_usage: usize,
+        quota_non_paged_pool_usage: usize,
+        pagefile_usage: usize,
+        peak_pagefile_usage: usize,
+        private_usage: usize,
+    }
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> isize;
+        fn K32GetProcessMemoryInfo(
+            h_process: isize,
+            ppsmem_counters: *mut ProcessMemoryCountersEx,
+            cb: u32,
+        ) -> i32;
+    }
+    let mut pmc = ProcessMemoryCountersEx {
+        cb: std::mem::size_of::<ProcessMemoryCountersEx>() as u32,
+        ..Default::default()
+    };
+    let ok = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut pmc, pmc.cb) != 0 };
+    if !ok {
+        return (0.0, 0.0, 0.0);
+    }
+    const MB: f64 = 1024.0 * 1024.0;
+    (
+        pmc.working_set_size as f64 / MB,
+        pmc.peak_working_set_size as f64 / MB,
+        pmc.private_usage as f64 / MB,
+    )
+}
+
+#[cfg(not(target_os = "windows"))]
+fn read_windows_process_memory() -> (f64, f64, f64) {
+    (0.0, 0.0, 0.0)
+}
+
 #[cfg(target_os = "windows")]
 fn trim_windows_working_set() -> bool {
     unsafe extern "system" {
@@ -1648,6 +1704,21 @@ async fn downloads_save_track(
 }
 
 #[tauri::command]
+fn perf_get_metrics() -> ProcessPerfMetrics {
+    let (ws, peak, priv_mb) = read_windows_process_memory();
+    let uptime_secs = APP_STARTED_AT
+        .get()
+        .map(|t| t.elapsed().as_secs())
+        .unwrap_or(0);
+    ProcessPerfMetrics {
+        working_set_mb: (ws * 10.0).round() / 10.0,
+        peak_working_set_mb: (peak * 10.0).round() / 10.0,
+        private_mb: (priv_mb * 10.0).round() / 10.0,
+        uptime_secs,
+    }
+}
+
+#[tauri::command]
 async fn perf_apply_mode(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -2139,6 +2210,7 @@ async fn yt_resolve_and_proxy(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let _ = APP_STARTED_AT.set(std::time::Instant::now());
     let _ = tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -2346,6 +2418,7 @@ pub fn run() {
             storage_enforce_cache_limit,
             storage_clear_song_cache,
             perf_apply_mode,
+            perf_get_metrics,
             source_test_addon,
             spotify_session_status,
             spotify_set_cookie,

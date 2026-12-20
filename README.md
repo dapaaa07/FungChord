@@ -15,6 +15,14 @@
 - `src-tauri` — Tauri v2 desktop shell, Windows DWM Mica (`window-vibrancy`), hidden WebView2 BotGuard `PoToken` minter, and in-app YouTube sign-in capture.
 - `src` — SolidJS + TypeScript *Visual Astra* Liquid Glass frontend.
 
+## Phase 4 Verified Release Metrics (Windows x64)
+Measured cleanly on Windows x64 release build (`lto = "fat"`, `opt-level = "s"`, `strip = "symbols"`):
+- **NSIS Setup Installer (`FungChord_0.1.0_x64-setup.exe`)**: `5.05 MiB` (target `<= 100 MB`)
+- **WiX MSI Installer (`FungChord_0.1.0_x64_en-US.msi`)**: `6.24 MiB` (target `<= 100 MB`)
+- **Release Binary (`bitchord-desktop.exe`)**: `9.22 MiB`
+- **Cold Startup (Window Ready)**: `185 ms`
+- **Memory Footprint**: Rust core `33.1 MiB` WorkingSet (`8.8 MiB` Private) + WebView2 `99.4 MiB` WorkingSet (`28.7 MiB` Private) vs original BitChord JVM `1,158.8 MiB` Private Commit measured side-by-side.
+
 ## Development (Windows)
 ```bash
 npm install

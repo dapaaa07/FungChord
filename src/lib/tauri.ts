@@ -419,11 +419,21 @@ export interface PerfTrimResult {
   workingSetTrimmed: boolean;
 }
 
+export interface ProcessPerfMetrics {
+  workingSetMb: number;
+  peakWorkingSetMb: number;
+  privateMb: number;
+  uptimeSecs: number;
+}
+
 export const perfApplyMode = (potatoMode: boolean, darkTheme?: boolean) =>
   invoke<PerfTrimResult>("perf_apply_mode", {
     potatoMode,
     darkTheme: darkTheme ?? null,
   });
+
+export const perfGetMetrics = () =>
+  invoke<ProcessPerfMetrics>("perf_get_metrics");
 
 export const lyricsGet = (
   title: string,

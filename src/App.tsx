@@ -96,6 +96,7 @@ import {
   type PartySessionView,
   type PerfTrimResult,
   type PlayerClientProfile,
+  type ProcessPerfMetrics,
   type SearchFilter,
   type SearchSuggestionsResult,
   type SearchTrackResult,
@@ -145,6 +146,7 @@ import {
   partyLeave,
   partyStatus,
   perfApplyMode,
+  perfGetMetrics,
   probeLocalAudio,
   scrobbleDispatch,
   scrobbleLastFmAuth,
@@ -731,6 +733,7 @@ export function App() {
     localStorage.getItem("bitchord_perf_potato_mode") === "1"
   );
   const [perfTrimInfo, setPerfTrimInfo] = createSignal<PerfTrimResult | null>(null);
+  const [perfMetrics, setPerfMetrics] = createSignal<ProcessPerfMetrics | null>(null);
 
   // Listen Together (Rust Client + Optional Built-in Rust Axum Host Server)
   const [partyServerUrl, setPartyServerUrl] = createSignal(
@@ -5688,7 +5691,10 @@ export function App() {
                           <button
                             type="button"
                             class="settings-row"
-                            onClick={() => setSettingsSection("Performance")}
+                            onClick={() => {
+                              setSettingsSection("Performance");
+                              void perfGetMetrics().then(setPerfMetrics).catch(() => {});
+                            }}
                           >
                             <span class="settings-row-icon"><GaugeIcon size={17} /></span>
                             <div class="settings-row-text">
@@ -7193,7 +7199,31 @@ export function App() {
                       </Show>
 
                       <div class="astra-card">
-                        <h3>FungChord Rust Engine Telemetry</h3>
+                        <div class="shelf-header">
+                          <h3>FungChord Rust Engine Telemetry</h3>
+                          <div class="chip-row">
+                            <button
+                              type="button"
+                              class="pill-btn"
+                              onClick={async () => {
+                                const trim = await perfApplyMode(true, theme() !== "light");
+                                setPerfTrimInfo(trim);
+                                setPerfMetrics(await perfGetMetrics());
+                              }}
+                            >
+                              Trim RAM Now
+                            </button>
+                            <button
+                              type="button"
+                              class="pill-btn"
+                              onClick={async () => {
+                                setPerfMetrics(await perfGetMetrics());
+                              }}
+                            >
+                              Refresh
+                            </button>
+                          </div>
+                        </div>
                         <div class="kv-row">
                           <span>Platform</span>
                           <strong>{engineStatus()?.platform ?? "windows-x86_64"}</strong>
@@ -7202,6 +7232,20 @@ export function App() {
                           <span>UI Stack</span>
                           <strong>{engineStatus()?.uiStack ?? "Tauri v2 + SolidJS (WebView2)"}</strong>
                         </div>
+                        <Show when={perfMetrics()}>
+                          {(m) => (
+                            <>
+                              <div class="kv-row">
+                                <span>Rust Core Working Set RAM</span>
+                                <strong>{m().workingSetMb.toFixed(1)} MB (Peak {m().peakWorkingSetMb.toFixed(1)} MB)</strong>
+                              </div>
+                              <div class="kv-row">
+                                <span>Private Commit / Uptime</span>
+                                <strong>{m().privateMb.toFixed(1)} MB · {m().uptimeSecs}s</strong>
+                              </div>
+                            </>
+                          )}
+                        </Show>
                         <div class="kv-row">
                           <span>Local Stream Proxy</span>
                           <strong>{engineStatus()?.streamProxyUrl ?? "-"}</strong>

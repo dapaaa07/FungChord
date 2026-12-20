@@ -1,8 +1,8 @@
-name: FungChord Desktop CI & Release
+name: FungChord Desktop & Android CI / Release
 
 on:
   push:
-    branches: [main, rust-rewrite]
+    branches: [main]
     tags: ["v*"]
   pull_request:
     branches: [main]
@@ -10,7 +10,7 @@ on:
 
 jobs:
   check-and-test:
-    name: Typecheck, Frontend Build & Rust Workspace Tests
+    name: Windows Typecheck, Frontend Build & Rust Tests
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -67,22 +67,22 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tagName: v__VERSION__
-          releaseName: "FungChord Desktop v__VERSION__"
+          releaseName: "FungChord v__VERSION__"
           releaseBody: |
-            ## FungChord Desktop v__VERSION__
+            ## FungChord v__VERSION__ (Windows & Android)
 
-            Native **Rust + Tauri v2 + SolidJS** desktop music client inspired by **BitChord Desktop Revived**.
+            Native **Rust + Tauri v2 + SolidJS** music client inspired by **BitChord Desktop Revived**.
 
-            ### Downloads (Windows x64)
-            - **`FungChord___VERSION___x64-setup.exe`** — Recommended NSIS installer (supports built-in Auto-Updater)
-            - **`FungChord___VERSION___x64_en-US.msi`** — Windows Installer MSI package
+            ### Downloads
+            - **Windows x64 (`FungChord___VERSION___x64-setup.exe` / `.msi`)** — Native WASAPI Audio, Potato Mode, Auto-Updater
+            - **Android ARM64 (`FungChord___VERSION___android_arm64.apk`)** — Mobile Visual Astra UI + `MediaSession` Lockscreen/Bluetooth Controls
 
-            See [`RELEASE.md`](https://github.com/dapaaa07/FungChord/blob/main/RELEASE.md) and [`README.md`](https://github.com/dapaaa07/FungChord/blob/main/README.md) for full features, verified benchmarks (`5.07 MiB` `.exe`, `185 ms` cold startup), and build details.
+            See [`RELEASE.md`](https://github.com/dapaaa07/FungChord/blob/main/RELEASE.md) and [`README.md`](https://github.com/dapaaa07/FungChord/blob/main/README.md) for full details.
           releaseDraft: false
           prerelease: false
           args: --bundles nsis,msi
 
-      - name: Verify installer size budget (<= 100 MB) & print SHA256
+      - name: Verify Windows installer size budget (<= 100 MB)
         shell: pwsh
         run: |
           $files = Get-ChildItem "target\release\bundle" -Recurse -File | Where-Object { $_.Extension -in ".exe", ".msi" }
@@ -92,3 +92,125 @@ jobs:
             Write-Host "$($f.Name): $mb MB (SHA256: $hash)"
             if ($f.Length -gt 100MB) { throw "Installer $($f.Name) exceeded 100 MB budget ($mb MB)" }
           }
+
+  android-apk:
+    name: Build & Publish Android ARM64 APK
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Rust stable + Android target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: "android"
+
+      - name: Setup Android SDK & NDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK Platform, Build Tools & NDK
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: Install frontend dependencies & build web bundle
+        run: |
+          npm ci
+          npm run build
+
+      - name: Initialize Tauri Android Gradle project
+        run: npx tauri android init --ci --skip-targets-install
+
+      - name: Patch AndroidManifest for localhost StreamProxy & audio permissions
+        run: |
+          python3 - <<'EOF'
+          from pathlib import Path
+          manifest = Path("src-tauri/gen/android/app/src/main/AndroidManifest.xml")
+          txt = manifest.read_text(encoding="utf-8")
+          if "usesCleartextTraffic" not in txt:
+              txt = txt.replace("<application", '<application android:usesCleartextTraffic="true"', 1)
+          perms = [
+              '<uses-permission android:name="android.permission.WAKE_LOCK" />',
+              '<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />',
+          ]
+          for p in perms:
+              if p not in txt:
+                  txt = txt.replace("<application", f"    {p}\n    <application", 1)
+          manifest.write_text(txt, encoding="utf-8")
+          print(manifest.read_text(encoding="utf-8"))
+          EOF
+
+      - name: Verify Rust Android target check (main branch PR/push fast gate)
+        if: "!startsWith(github.ref, 'refs/tags/v') && github.event_name != 'workflow_dispatch'"
+        run: |
+          CC_aarch64_linux_android="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang" \
+          CXX_aarch64_linux_android="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang++" \
+          AR_aarch64_linux_android="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar" \
+          CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang" \
+          cargo check --manifest-path src-tauri/Cargo.toml --lib --target aarch64-linux-android
+
+      - name: Build Signed Android ARM64 APK (Release / Manual)
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        id: build_apk
+        run: |
+          npx tauri android build --apk --target aarch64 --ci
+          mkdir -p release-apk
+          VER=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          RAW_APK=$(find src-tauri/gen/android/app/build/outputs/apk -type f -name "*release*.apk" | head -n 1)
+          echo "Found APK: $RAW_APK"
+          BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.0"
+          KEYSTORE="/tmp/fungchord-release.jks"
+          keytool -genkeypair -v -keystore "$KEYSTORE" -storepass fungchord123 -keypass fungchord123 \
+            -alias fungchord -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=FungChord, OU=Mobile, O=FungChord, L=Jakarta, ST=ID, C=ID"
+          OUT_APK="release-apk/FungChord_${VER}_android_arm64.apk"
+          "$BUILD_TOOLS/zipalign" -f -p 4 "$RAW_APK" "/tmp/aligned.apk"
+          "$BUILD_TOOLS/apksigner" sign --ks "$KEYSTORE" --ks-pass pass:fungchord123 --key-pass pass:fungchord123 --out "$OUT_APK" "/tmp/aligned.apk"
+          ls -lh "$OUT_APK"
+          echo "apk_path=$OUT_APK" >> "$GITHUB_OUTPUT"
+
+      - name: Upload Android APK artifact
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: FungChord-Android-arm64-APK
+          path: ${{ steps.build_apk.outputs.apk_path }}
+
+  publish-android-release:
+    name: Attach Android APK to GitHub Release Page
+    needs: [release-windows, android-apk]
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: FungChord-Android-arm64-APK
+          path: release-apk
+
+      - name: Attach APK to GitHub Release
+        uses: softprops/action-gh-release@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          files: release-apk/*.apk

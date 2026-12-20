@@ -1,4 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
+import { mobileAudio } from "./mobileAudio";
+
+export const isAndroidRuntime = (): boolean =>
+  typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
 
 export interface EngineStatus {
   version: string;
@@ -265,7 +269,10 @@ export const listAudioDevices = () => invoke<AudioDeviceInfo[]>("list_audio_devi
 export const probeLocalAudio = (path: string) =>
   invoke<TrackProbeResult>("probe_local_audio", { path });
 
-export const audioGetState = () => invoke<AudioPipelineState>("audio_get_state");
+export const audioGetState = async (): Promise<AudioPipelineState> =>
+  isAndroidRuntime()
+    ? mobileAudio.getState()
+    : invoke<AudioPipelineState>("audio_get_state");
 
 export async function audioPlayUrl(
   url: string,
@@ -274,6 +281,9 @@ export async function audioPlayUrl(
   loudnessDb?: number | null,
   durationHintMs?: number | null
 ): Promise<AudioPipelineState> {
+  if (isAndroidRuntime()) {
+    return mobileAudio.playUrl(url, title, artist, durationHintMs);
+  }
   await invoke<void>("audio_play_url", {
     url,
     title: title ?? null,
@@ -289,6 +299,9 @@ export async function audioPlayFile(
   title?: string | null,
   artist?: string | null
 ): Promise<AudioPipelineState> {
+  if (isAndroidRuntime()) {
+    return mobileAudio.getState();
+  }
   await invoke<void>("audio_play_file", {
     path,
     title: title ?? null,
@@ -298,22 +311,35 @@ export async function audioPlayFile(
 }
 
 export async function audioPause(): Promise<AudioPipelineState> {
+  if (isAndroidRuntime()) {
+    return mobileAudio.pause();
+  }
   await invoke<void>("audio_pause");
   return audioGetState();
 }
 
 export async function audioResume(): Promise<AudioPipelineState> {
+  if (isAndroidRuntime()) {
+    return mobileAudio.resume();
+  }
   await invoke<void>("audio_resume");
   return audioGetState();
 }
 
 export async function audioStop(): Promise<AudioPipelineState> {
+  if (isAndroidRuntime()) {
+    return mobileAudio.stop();
+  }
   await invoke<void>("audio_stop");
   return audioGetState();
 }
 
 export async function audioSeekMs(ms: number): Promise<AudioPipelineState> {
-  await invoke<void>("audio_seek_ms", { ms: Math.max(0, Math.round(ms)) });
+  const cleanMs = Math.max(0, Math.round(ms));
+  if (isAndroidRuntime()) {
+    return mobileAudio.seekMs(cleanMs);
+  }
+  await invoke<void>("audio_seek_ms", { ms: cleanMs });
   return audioGetState();
 }
 
@@ -331,15 +357,25 @@ export async function audioSetOutputConfig(
 export const audioGetDsp = () => invoke<DspSettings>("audio_get_dsp");
 
 export async function audioUpdateDsp(settings: DspSettings): Promise<DspSettings> {
+  if (isAndroidRuntime()) {
+    mobileAudio.applyDsp(settings);
+  }
   await invoke<void>("audio_update_dsp", { settings });
   return audioGetDsp();
 }
 
-export const audioSetFadeGain = (gain: number) =>
-  invoke<void>("audio_set_fade_gain", { gain });
+export const audioSetFadeGain = async (gain: number): Promise<void> => {
+  if (isAndroidRuntime()) {
+    mobileAudio.setFadeGain(gain);
+    return;
+  }
+  return invoke<void>("audio_set_fade_gain", { gain });
+};
 
 export const ytSessionStatus = () => invoke<YtSessionStatus>("yt_session_status");
 export const ytOpenSignin = () => invoke<void>("yt_open_signin");
+export const ytSetCookie = (cookie: string) =>
+  invoke<YtSessionStatus>("yt_set_cookie", { cookie });
 export const ytCompleteSignin = () => invoke<YtSessionStatus>("yt_complete_signin");
 export const ytSignout = () => invoke<YtSessionStatus>("yt_signout");
 

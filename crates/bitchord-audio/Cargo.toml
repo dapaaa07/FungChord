@@ -6,7 +6,6 @@ license.workspace = true
 
 [dependencies]
 bitchord-core = { path = "../bitchord-core" }
-cpal.workspace = true
 reqwest.workspace = true
 ringbuf.workspace = true
 serde.workspace = true
@@ -14,6 +13,9 @@ symphonia.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+cpal.workspace = true
 
 [target.'cfg(target_os = "windows")'.dependencies]
 wasapi.workspace = true

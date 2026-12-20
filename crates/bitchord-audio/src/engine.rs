@@ -1,17 +1,21 @@
+#[cfg(not(target_os = "android"))]
 use crate::{
-    dsp::{DspSettings, ParametricEq, SharedDspParams, SpatialAudio, StereoResampler},
+    dsp::{ParametricEq, SpatialAudio, StereoResampler},
     source::HttpProgressiveSource,
 };
+use crate::dsp::{DspSettings, SharedDspParams};
 use bitchord_core::AudioOutputMode;
+#[cfg(not(target_os = "android"))]
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+#[cfg(not(target_os = "android"))]
 use ringbuf::{
     traits::{Consumer, Observer, Producer, Split},
     HeapRb,
 };
 use serde::{Deserialize, Serialize};
+#[cfg(not(target_os = "android"))]
+use std::{fs::File, path::PathBuf};
 use std::{
-    fs::File,
-    path::PathBuf,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex,
@@ -19,6 +23,7 @@ use std::{
     thread,
     time::Duration,
 };
+#[cfg(not(target_os = "android"))]
 use symphonia::core::{
     audio::SampleBuffer,
     codecs::{
@@ -33,6 +38,7 @@ use symphonia::core::{
     units::Time,
 };
 use tokio::runtime::Handle;
+#[cfg(not(target_os = "android"))]
 use tracing::{info, warn};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -300,6 +306,7 @@ fn recompute_bit_perfect_status(st: &mut AudioPipelineState, dsp: &SharedDspPara
         && fade >= 0.999;
 }
 
+#[cfg(not(target_os = "android"))]
 fn codec_info(codec: symphonia::core::codecs::CodecType) -> (&'static str, bool) {
     match codec {
         CODEC_TYPE_FLAC => ("FLAC", true),
@@ -312,6 +319,7 @@ fn codec_info(codec: symphonia::core::codecs::CodecType) -> (&'static str, bool)
     }
 }
 
+#[cfg(not(target_os = "android"))]
 fn open_media_source(
     rt: &Handle,
     target: &PlayTarget,
@@ -335,6 +343,7 @@ fn open_media_source(
     }
 }
 
+#[cfg(not(target_os = "android"))]
 enum OutputSinkHandle {
     Cpal(#[allow(dead_code)] cpal::Stream),
     #[cfg(target_os = "windows")]
@@ -344,6 +353,7 @@ enum OutputSinkHandle {
     },
 }
 
+#[cfg(not(target_os = "android"))]
 impl Drop for OutputSinkHandle {
     fn drop(&mut self) {
         match self {
@@ -761,6 +771,7 @@ fn pack_stereo_samples(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[cfg(not(target_os = "android"))]
 fn run_playback_thread(
     rt: Handle,
     req: PlayRequest,
@@ -1058,4 +1069,23 @@ fn run_playback_thread(
     st.is_playing = false;
     st.is_paused = false;
     st.is_buffering = false;
+}
+
+#[cfg(target_os = "android")]
+#[allow(clippy::too_many_arguments)]
+fn run_playback_thread(
+    _rt: Handle,
+    _req: PlayRequest,
+    _requested_mode: AudioOutputMode,
+    _selected_device: Option<String>,
+    _dsp_params: Arc<SharedDspParams>,
+    state: Arc<Mutex<AudioPipelineState>>,
+    _stop_flag: Arc<AtomicBool>,
+    _paused_flag: Arc<AtomicBool>,
+    _seek_request_ms: Arc<AtomicU64>,
+) {
+    let mut st = state.lock().unwrap();
+    st.is_playing = false;
+    st.is_buffering = false;
+    st.last_error = Some("Android uses WebView MediaSession audio bridge".to_string());
 }

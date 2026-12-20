@@ -32,12 +32,15 @@ use std::{
     },
     time::Duration,
 };
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent,
+    WebviewUrl, WebviewWindowBuilder, WindowEvent,
 };
+use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::{Mutex, RwLock};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use tracing::info;
 
 const YT_SIGNIN_URL: &str = "https://accounts.google.com/ServiceLogin?ltmpl=music&service=youtube&passive=true&continue=https%3A%2F%2Fmusic.youtube.com%2F";
@@ -74,7 +77,12 @@ struct PersistedAuthSession {
     sp_explicit_signout: bool,
 }
 
+static APP_DATA_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
 fn auth_session_file_path() -> PathBuf {
+    if let Some(dir) = APP_DATA_DIR.get() {
+        return dir.join("auth_session.dat");
+    }
     let base = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
@@ -253,6 +261,7 @@ async fn save_persisted_auth_session(state: &AppState) {
     write_persisted_auth_session_sync(&snap);
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn extract_yt_cookie_from_webview(window: &tauri::WebviewWindow) -> Option<String> {
     let mut map = HashMap::<String, String>::new();
     for raw_url in ["https://music.youtube.com/", "https://www.youtube.com/"] {
@@ -279,6 +288,7 @@ fn extract_yt_cookie_from_webview(window: &tauri::WebviewWindow) -> Option<Strin
     }
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn extract_spotify_sp_dc_from_webview(window: &tauri::WebviewWindow) -> Option<String> {
     for raw_url in ["https://open.spotify.com/", "https://accounts.spotify.com/"] {
         if let Ok(u) = raw_url.parse::<tauri::Url>() {
@@ -484,6 +494,7 @@ async fn ensure_visitor_data(state: &AppState, refresh: bool) -> Result<String, 
     Ok(vd)
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 async fn ensure_botguard_ready(app: &AppHandle, state: &AppState) -> Result<(), String> {
     if state.botguard.is_ready_and_valid().await && app.get_webview_window("botguard").is_some() {
         return Ok(());
@@ -516,6 +527,7 @@ async fn ensure_botguard_ready(app: &AppHandle, state: &AppState) -> Result<(), 
     ready_res.map_err(|err| format!("BotGuard JS initialization failed: {err}"))
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 async fn mint_token_in_webview(
     app: &AppHandle,
     state: &AppState,
@@ -542,6 +554,7 @@ async fn mint_token_in_webview(
     result
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 async fn mint_po_token_pair(
     app: &AppHandle,
     state: &AppState,
@@ -574,6 +587,15 @@ async fn mint_po_token_pair(
         streaming_data_po_token,
         mint_duration_ms: start.elapsed().as_millis() as u64,
     })
+}
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+async fn mint_po_token_pair(
+    _app: &AppHandle,
+    _state: &AppState,
+    _video_id: &str,
+) -> Result<PoTokenPair, String> {
+    Err("PoToken BotGuard minting is desktop-only; mobile uses AndroidVR/VisionOS clients.".to_string())
 }
 
 #[tauri::command]
@@ -611,21 +633,29 @@ async fn spotify_set_cookie(
 
 #[tauri::command]
 async fn spotify_open_signin(app: AppHandle) -> Result<(), String> {
-    if let Some(existing) = app.get_webview_window("spotify-signin") {
-        let _ = existing.show();
-        let _ = existing.set_focus();
-        return Ok(());
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        if let Some(existing) = app.get_webview_window("spotify-signin") {
+            let _ = existing.show();
+            let _ = existing.set_focus();
+            return Ok(());
+        }
+        let url = SPOTIFY_SIGNIN_URL
+            .parse()
+            .map_err(|e| format!("invalid Spotify sign-in URL: {e}"))?;
+        WebviewWindowBuilder::new(&app, "spotify-signin", WebviewUrl::External(url))
+            .title("Sign in to Spotify — FungChord")
+            .inner_size(520.0, 720.0)
+            .center()
+            .build()
+            .map_err(|e| format!("failed to open Spotify sign-in window: {e}"))?;
+        Ok(())
     }
-    let url = SPOTIFY_SIGNIN_URL
-        .parse()
-        .map_err(|e| format!("invalid Spotify sign-in URL: {e}"))?;
-    WebviewWindowBuilder::new(&app, "spotify-signin", WebviewUrl::External(url))
-        .title("Sign in to Spotify — FungChord")
-        .inner_size(520.0, 720.0)
-        .center()
-        .build()
-        .map_err(|e| format!("failed to open Spotify sign-in window: {e}"))?;
-    Ok(())
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        let _ = app;
+        Err("On Android, paste your Spotify sp_dc cookie directly below.".to_string())
+    }
 }
 
 #[tauri::command]
@@ -633,21 +663,29 @@ async fn spotify_complete_signin(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<SpotifySessionStatus, String> {
-    let window = app
-        .get_webview_window("spotify-signin")
-        .ok_or_else(|| "Spotify sign-in window is not open yet.".to_string())?;
-    let sp_dc = extract_spotify_sp_dc_from_webview(&window).ok_or_else(|| {
-        "Spotify login cookie (sp_dc) not found yet. Finish logging in first.".to_string()
-    })?;
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        let window = app
+            .get_webview_window("spotify-signin")
+            .ok_or_else(|| "Spotify sign-in window is not open yet.".to_string())?;
+        let sp_dc = extract_spotify_sp_dc_from_webview(&window).ok_or_else(|| {
+            "Spotify login cookie (sp_dc) not found yet. Finish logging in first.".to_string()
+        })?;
 
-    *state.spotify_cookie.write().await = Some(sp_dc.clone());
-    state.sp_explicit_signout.store(false, Ordering::Relaxed);
-    save_persisted_auth_session(&state).await;
-    let _ = window.close();
-    Ok(SpotifySessionStatus {
-        connected: true,
-        sp_dc: Some(sp_dc),
-    })
+        *state.spotify_cookie.write().await = Some(sp_dc.clone());
+        state.sp_explicit_signout.store(false, Ordering::Relaxed);
+        save_persisted_auth_session(&state).await;
+        let _ = window.close();
+        Ok(SpotifySessionStatus {
+            connected: true,
+            sp_dc: Some(sp_dc),
+        })
+    }
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        let _ = (app, state);
+        Err("Use Spotify sp_dc cookie input on mobile.".to_string())
+    }
 }
 
 #[tauri::command]
@@ -835,24 +873,73 @@ async fn yt_session_status(state: State<'_, AppState>) -> Result<YtSessionStatus
 
 #[tauri::command]
 async fn yt_open_signin(app: AppHandle) -> Result<(), String> {
-    if let Some(existing) = app.get_webview_window("yt-signin") {
-        let _ = existing.show();
-        let _ = existing.set_focus();
-        return Ok(());
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        if let Some(existing) = app.get_webview_window("yt-signin") {
+            let _ = existing.show();
+            let _ = existing.set_focus();
+            return Ok(());
+        }
+
+        let url = YT_SIGNIN_URL
+            .parse()
+            .map_err(|e| format!("invalid YouTube sign-in URL: {e}"))?;
+
+        WebviewWindowBuilder::new(&app, "yt-signin", WebviewUrl::External(url))
+            .title("Sign in to YouTube Music — FungChord")
+            .inner_size(520.0, 720.0)
+            .center()
+            .build()
+            .map_err(|e| format!("failed to open YouTube sign-in window: {e}"))?;
+
+        Ok(())
     }
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        let _ = app;
+        Err("On Android, paste your YouTube Music cookie header directly or use Guest mode.".to_string())
+    }
+}
 
-    let url = YT_SIGNIN_URL
-        .parse()
-        .map_err(|e| format!("invalid YouTube sign-in URL: {e}"))?;
-
-    WebviewWindowBuilder::new(&app, "yt-signin", WebviewUrl::External(url))
-        .title("Sign in to YouTube Music — FungChord")
-        .inner_size(520.0, 720.0)
-        .center()
-        .build()
-        .map_err(|e| format!("failed to open YouTube sign-in window: {e}"))?;
-
-    Ok(())
+#[tauri::command]
+async fn yt_set_cookie(
+    state: State<'_, AppState>,
+    cookie: String,
+) -> Result<YtSessionStatus, String> {
+    let clean = cookie.trim().to_string();
+    if clean.is_empty() {
+        *state.youtube_cookie.write().await = None;
+        *state.account_profile.write().await = None;
+        state.yt_explicit_signout.store(true, Ordering::Relaxed);
+        save_persisted_auth_session(&state).await;
+        return Ok(YtSessionStatus {
+            signed_in: false,
+            has_sapisid: false,
+            account_name: None,
+            avatar_url: None,
+        });
+    }
+    if extract_sapisid(&clean).is_none() {
+        return Err("Cookie must contain SAPISID or __Secure-3PAPISID from music.youtube.com".to_string());
+    }
+    *state.youtube_cookie.write().await = Some(clean.clone());
+    state.yt_explicit_signout.store(false, Ordering::Relaxed);
+    *state.visitor_data.write().await = None;
+    let vd = ensure_visitor_data(&state, false).await.ok();
+    let profile = state
+        .innertube
+        .fetch_account_profile(vd.as_deref(), &clean)
+        .await
+        .ok()
+        .flatten();
+    *state.account_profile.write().await = profile.clone();
+    save_persisted_auth_session(&state).await;
+    Ok(YtSessionStatus {
+        signed_in: true,
+        has_sapisid: true,
+        account_name: profile.as_ref().map(|p| p.name.clone()),
+        avatar_url: profile.and_then(|p| p.avatar_url),
+    })
 }
 
 #[tauri::command]
@@ -860,36 +947,44 @@ async fn yt_complete_signin(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<YtSessionStatus, String> {
-    let window = app
-        .get_webview_window("yt-signin")
-        .ok_or_else(|| "Jendela login belum terbuka. Klik 'Sign in YouTube' dulu.".to_string())?;
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        let window = app
+            .get_webview_window("yt-signin")
+            .ok_or_else(|| "Jendela login belum terbuka. Klik 'Sign in YouTube' dulu.".to_string())?;
 
-    let cookie_header = extract_yt_cookie_from_webview(&window).ok_or_else(|| {
-        "Belum terdeteksi login Google/YouTube Music (cookie SAPISID belum ada). Selesaikan login di jendela terlebih dahulu.".to_string()
-    })?;
+        let cookie_header = extract_yt_cookie_from_webview(&window).ok_or_else(|| {
+            "Belum terdeteksi login Google/YouTube Music (cookie SAPISID belum ada). Selesaikan login di jendela terlebih dahulu.".to_string()
+        })?;
 
-    *state.youtube_cookie.write().await = Some(cookie_header.clone());
-    state.yt_explicit_signout.store(false, Ordering::Relaxed);
-    // Refresh visitorData cleanly after sign-in.
-    *state.visitor_data.write().await = None;
-    let _ = window.close();
+        *state.youtube_cookie.write().await = Some(cookie_header.clone());
+        state.yt_explicit_signout.store(false, Ordering::Relaxed);
+        // Refresh visitorData cleanly after sign-in.
+        *state.visitor_data.write().await = None;
+        let _ = window.close();
 
-    let vd = ensure_visitor_data(&state, false).await.ok();
-    let profile = state
-        .innertube
-        .fetch_account_profile(vd.as_deref(), &cookie_header)
-        .await
-        .ok()
-        .flatten();
-    *state.account_profile.write().await = profile.clone();
-    save_persisted_auth_session(&state).await;
+        let vd = ensure_visitor_data(&state, false).await.ok();
+        let profile = state
+            .innertube
+            .fetch_account_profile(vd.as_deref(), &cookie_header)
+            .await
+            .ok()
+            .flatten();
+        *state.account_profile.write().await = profile.clone();
+        save_persisted_auth_session(&state).await;
 
-    Ok(YtSessionStatus {
-        signed_in: true,
-        has_sapisid: true,
-        account_name: profile.as_ref().map(|p| p.name.clone()),
-        avatar_url: profile.and_then(|p| p.avatar_url),
-    })
+        Ok(YtSessionStatus {
+            signed_in: true,
+            has_sapisid: true,
+            account_name: profile.as_ref().map(|p| p.name.clone()),
+            avatar_url: profile.and_then(|p| p.avatar_url),
+        })
+    }
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        let _ = (app, state);
+        Err("Use YouTube Music cookie input on mobile.".to_string())
+    }
 }
 
 #[tauri::command]
@@ -1111,57 +1206,68 @@ fn os_set_media_keys(state: State<'_, AppState>, enabled: bool) {
 
 #[tauri::command]
 async fn osd_lyrics_toggle(app: AppHandle, open: bool) -> Result<bool, String> {
-    if let Some(existing) = app.get_webview_window("osd-lyrics") {
-        if open {
-            let _ = existing.show();
-            let _ = existing.set_focus();
-            return Ok(true);
-        } else {
-            let _ = existing.close();
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        if let Some(existing) = app.get_webview_window("osd-lyrics") {
+            if open {
+                let _ = existing.show();
+                let _ = existing.set_focus();
+                return Ok(true);
+            } else {
+                let _ = existing.close();
+                return Ok(false);
+            }
+        }
+        if !open {
             return Ok(false);
         }
-    }
-    if !open {
-        return Ok(false);
-    }
 
-    let mut builder = WebviewWindowBuilder::new(
-        &app,
-        "osd-lyrics",
-        WebviewUrl::App("index.html?mode=osd".into()),
-    )
-    .title("FungChord Lyrics OSD")
-    .inner_size(640.0, 96.0)
-    .min_inner_size(340.0, 68.0)
-    .decorations(false)
-    .transparent(true)
-    .always_on_top(true)
-    .skip_taskbar(true)
-    .resizable(true);
+        let mut builder = WebviewWindowBuilder::new(
+            &app,
+            "osd-lyrics",
+            WebviewUrl::App("index.html?mode=osd".into()),
+        )
+        .title("FungChord Lyrics OSD")
+        .inner_size(640.0, 96.0)
+        .min_inner_size(340.0, 68.0)
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(true);
 
-    if let Some(main_win) = app.get_webview_window("main") {
-        if let Ok(Some(monitor)) = main_win.current_monitor() {
-            let size = monitor.size();
-            let scale = monitor.scale_factor();
-            let screen_w = size.width as f64 / scale;
-            let screen_h = size.height as f64 / scale;
-            let x = ((screen_w - 640.0) / 2.0).max(24.0);
-            let y = (screen_h - 156.0).max(40.0);
-            builder = builder.position(x, y);
+        if let Some(main_win) = app.get_webview_window("main") {
+            if let Ok(Some(monitor)) = main_win.current_monitor() {
+                let size = monitor.size();
+                let scale = monitor.scale_factor();
+                let screen_w = size.width as f64 / scale;
+                let screen_h = size.height as f64 / scale;
+                let x = ((screen_w - 640.0) / 2.0).max(24.0);
+                let y = (screen_h - 156.0).max(40.0);
+                builder = builder.position(x, y);
+            }
         }
-    }
 
-    builder
-        .build()
-        .map_err(|e| format!("Failed opening OSD Lyrics window: {e}"))?;
-    Ok(true)
+        builder
+            .build()
+            .map_err(|e| format!("Failed opening OSD Lyrics window: {e}"))?;
+        Ok(true)
+    }
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        let _ = (app, open);
+        Ok(false)
+    }
 }
 
 #[tauri::command]
 async fn osd_lyrics_update(app: AppHandle, payload: Value) -> Result<(), String> {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     if app.get_webview_window("osd-lyrics").is_some() {
         let _ = app.emit_to("osd-lyrics", "osd://lyrics-state", payload);
     }
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    let _ = (app, payload);
     Ok(())
 }
 
@@ -1483,10 +1589,13 @@ fn default_downloads_path() -> PathBuf {
     if let Ok(home) = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")) {
         return PathBuf::from(home).join("Music").join("FungChord");
     }
+    if let Some(dir) = APP_DATA_DIR.get() {
+        return dir.join("Downloads");
+    }
     if let Ok(local) = std::env::var("LOCALAPPDATA") {
         return PathBuf::from(local).join("FungChord").join("Downloads");
     }
-    PathBuf::from("FungChord-Downloads")
+    std::env::temp_dir().join("FungChord-Downloads")
 }
 
 fn sanitize_filename_part(raw: &str) -> String {
@@ -1510,13 +1619,16 @@ struct SongCacheStats {
 }
 
 fn song_cache_dir_path() -> PathBuf {
+    if let Some(dir) = APP_DATA_DIR.get() {
+        return dir.join("SongCache");
+    }
     if let Ok(local) = std::env::var("LOCALAPPDATA") {
         return PathBuf::from(local).join("FungChord").join("SongCache");
     }
     if let Ok(home) = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")) {
         return PathBuf::from(home).join(".fungchord").join("SongCache");
     }
-    PathBuf::from("FungChord-SongCache")
+    std::env::temp_dir().join("FungChord-SongCache")
 }
 
 fn collect_cache_entries(dir: &PathBuf) -> Vec<(PathBuf, u64, std::time::SystemTime)> {
@@ -2107,11 +2219,14 @@ async fn app_download_and_install_update(
             .map_err(|e| format!("Failed launching installer {}: {e}", dest_path.display()))?;
     }
 
-    let app_handle = app.clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(650));
-        app_handle.exit(0);
-    });
+    #[cfg(not(target_os = "android"))]
+    {
+        let app_handle = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(650));
+            app_handle.exit(0);
+        });
+    }
 
     Ok(dest_path.to_string_lossy().to_string())
 }
@@ -2145,11 +2260,16 @@ async fn perf_apply_mode(
         .await;
 
     let mut botguard_closed = false;
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     if potato_mode {
         if let Some(bg) = app.get_webview_window("botguard") {
             let _ = bg.close();
             botguard_closed = true;
         }
+        state.botguard.reset().await;
+    }
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    if potato_mode {
         state.botguard.reset().await;
     }
 
@@ -2409,10 +2529,11 @@ async fn yt_resolve_and_proxy(
     let cookie = state.youtube_cookie.read().await.clone();
 
     // Smart Auto selection:
-    // - If signed in, prefer WEB_REMIX (authenticated + EJS + PoToken).
-    // - If guest, try VISIONOS fast-path first, then fall back to WEB_REMIX + EJS + PoToken.
+    // - On Desktop when signed in, prefer WEB_REMIX (authenticated + EJS + PoToken).
+    // - On Mobile or Guest, prefer VISIONOS / ANDROID_VR without hidden secondary BotGuard windows.
+    let is_mobile = cfg!(any(target_os = "android", target_os = "ios"));
     let mut active_profile = if client_profile == PlayerClientProfile::Auto {
-        if cookie.is_some() {
+        if cookie.is_some() && !is_mobile {
             PlayerClientProfile::WebRemix
         } else {
             PlayerClientProfile::VisionOs
@@ -2421,7 +2542,7 @@ async fn yt_resolve_and_proxy(
         client_profile
     };
 
-    let mut po_token = if active_profile == PlayerClientProfile::WebRemix || use_potoken {
+    let mut po_token = if !is_mobile && (active_profile == PlayerClientProfile::WebRemix || use_potoken) {
         Some(mint_po_token_pair(&app, &state, &video_id).await?)
     } else {
         None
@@ -2457,28 +2578,44 @@ async fn yt_resolve_and_proxy(
         }
     }
 
-    // Fallback from VISIONOS -> WEB_REMIX + EJS + PoToken in Auto mode if VISIONOS failed.
+    // Fallback from VISIONOS -> ANDROID_VR (mobile) or WEB_REMIX + EJS + PoToken (desktop) if VISIONOS failed.
     if client_profile == PlayerClientProfile::Auto
         && active_profile == PlayerClientProfile::VisionOs
         && (player.playability_status != "OK"
             || !player.audio_formats.iter().any(|f| f.direct_url.is_some()))
     {
-        active_profile = PlayerClientProfile::WebRemix;
-        if po_token.is_none() {
-            po_token = Some(mint_po_token_pair(&app, &state, &video_id).await?);
+        if is_mobile {
+            active_profile = PlayerClientProfile::AndroidVr;
+            let vd_now = ensure_visitor_data(&state, false).await?;
+            player = state
+                .innertube
+                .fetch_player(
+                    &video_id,
+                    PlayerClientProfile::AndroidVr,
+                    Some(&vd_now),
+                    None,
+                    cookie.as_deref(),
+                )
+                .await
+                .map_err(|e| e.to_string())?;
+        } else {
+            active_profile = PlayerClientProfile::WebRemix;
+            if po_token.is_none() {
+                po_token = Some(mint_po_token_pair(&app, &state, &video_id).await?);
+            }
+            let vd_now = ensure_visitor_data(&state, false).await?;
+            player = state
+                .innertube
+                .fetch_player(
+                    &video_id,
+                    PlayerClientProfile::WebRemix,
+                    Some(&vd_now),
+                    None,
+                    cookie.as_deref(),
+                )
+                .await
+                .map_err(|e| e.to_string())?;
         }
-        let vd_now = ensure_visitor_data(&state, false).await?;
-        player = state
-            .innertube
-            .fetch_player(
-                &video_id,
-                PlayerClientProfile::WebRemix,
-                Some(&vd_now),
-                None,
-                cookie.as_deref(),
-            )
-            .await
-            .map_err(|e| e.to_string())?;
     }
 
     let pot_query = if active_profile == PlayerClientProfile::WebRemix {
@@ -2677,9 +2814,11 @@ pub fn run() {
         sp_explicit_signout: Arc::new(AtomicBool::new(persisted_auth.sp_explicit_signout)),
     };
 
-    tauri::Builder::default()
-        .manage(app_state)
-        .on_window_event(|window, event| {
+    let mut builder = tauri::Builder::default().manage(app_state);
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        builder = builder.on_window_event(|window, event| {
             let label = window.label();
             if label == "main" {
                 if let WindowEvent::CloseRequested { api, .. } = event {
@@ -2729,13 +2868,58 @@ pub fn run() {
                     }
                 }
             }
-        })
+        });
+    }
+
+    builder
         .setup(move |app| {
-            // Keep Tokio runtime alive for the lifetime of the Tauri application.
+            // Keep Tokio runtime alive and resolve platform app data folder cleanly (Windows & Android)
             let rt_handle = runtime.handle().clone();
             app.manage(runtime);
+            if let Ok(local_dir) = app.path().app_local_data_dir() {
+                let _ = std::fs::create_dir_all(&local_dir);
+                let _ = APP_DATA_DIR.set(local_dir);
+            }
+
+            // Re-hydrate persisted auth from app_local_data_dir if needed (essential on Android where LOCALAPPDATA doesn't exist)
+            {
+                let persisted_now = load_persisted_auth_session();
+                if persisted_now.youtube_cookie.is_some()
+                    || persisted_now.spotify_cookie.is_some()
+                    || persisted_now.account_profile.is_some()
+                    || persisted_now.yt_explicit_signout
+                    || persisted_now.sp_explicit_signout
+                {
+                    let app_handle = app.handle().clone();
+                    rt_handle.spawn(async move {
+                        let st = app_handle.state::<AppState>();
+                        let mut hydrated = false;
+                        if st.youtube_cookie.read().await.is_none() {
+                            if let Some(yt) = persisted_now.youtube_cookie {
+                                *st.youtube_cookie.write().await = Some(yt);
+                                *st.account_profile.write().await = persisted_now.account_profile;
+                                hydrated = true;
+                            }
+                        }
+                        if st.spotify_cookie.read().await.is_none() {
+                            if let Some(sp) = persisted_now.spotify_cookie {
+                                *st.spotify_cookie.write().await = Some(sp);
+                                hydrated = true;
+                            }
+                        }
+                        st.yt_explicit_signout
+                            .store(persisted_now.yt_explicit_signout, Ordering::Relaxed);
+                        st.sp_explicit_signout
+                            .store(persisted_now.sp_explicit_signout, Ordering::Relaxed);
+                        if hydrated {
+                            let _ = app_handle.emit("auth://updated", "startup");
+                        }
+                    });
+                }
+            }
 
             // Hydrate missing cookies from persistent WebView2 store if user signed in previously
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             if let Some(main_win) = app.get_webview_window("main") {
                 let maybe_yt = extract_yt_cookie_from_webview(&main_win);
                 let maybe_sp = extract_spotify_sp_dc_from_webview(&main_win);
@@ -2796,6 +2980,7 @@ pub fn run() {
                 );
             }
 
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             if let (Ok(show_i), Ok(sep1), Ok(pp_i), Ok(next_i), Ok(prev_i), Ok(sep2), Ok(quit_i)) = (
                 MenuItem::with_id(app, "show", "Show FungChord", true, None::<&str>),
                 PredefinedMenuItem::separator(app),
@@ -2878,6 +3063,7 @@ pub fn run() {
             audio_get_state,
             yt_session_status,
             yt_open_signin,
+            yt_set_cookie,
             yt_complete_signin,
             yt_signout,
             yt_search_songs,

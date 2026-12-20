@@ -4,8 +4,8 @@
 
 **High-performance native Windows desktop client for YouTube Music & Hi-Fi audio — rewritten from scratch in Rust + Tauri v2 + SolidJS.**
 
-[![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-09090b?style=flat-square&logo=windows)](https://github.com/dapaaa07/FungChord/releases)
-[![Installer Size](https://img.shields.io/badge/installer-5.05%20MiB%20(.exe)-facc15?style=flat-square)](https://github.com/dapaaa07/FungChord/releases)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64%20%7C%20Android%20arm64-09090b?style=flat-square)](https://github.com/dapaaa07/FungChord/releases)
+[![Installer Size](https://img.shields.io/badge/installer-5.07%20MiB%20(.exe)%20%7C%20APK-facc15?style=flat-square)](https://github.com/dapaaa07/FungChord/releases)
 [![License](https://img.shields.io/badge/license-GPL--3.0-27272a?style=flat-square)](https://github.com/dapaaa07/FungChord/blob/main/LICENSE)
 [![Release](https://img.shields.io/github/v/release/dapaaa07/FungChord?style=flat-square&color=facc15)](https://github.com/dapaaa07/FungChord/releases)
 
@@ -61,11 +61,13 @@ Measured on Windows x64 production release (`lto = "fat"`, `opt-level = "s"`, `s
 - **Integrations**: YouTube Music authenticated session + local QuickJS `yt-dlp/ejs` cipher solver & WebView2 `PoToken` minting, Spotify playlist sync, Discord Desktop Local IPC Rich Presence, and ListenBrainz / Resonance / Last.fm scrobbling.
 - **Windows Native OS Integration**: System Tray menu (*Show, Play/Pause, Next, Previous, Quit*), *Minimize to Tray on Close*, Global Windows Multimedia Keys (`Play/Pause`, `Next`, `Prev`, `Stop`), configurable Downloads folder + File Explorer shortcut, and LRU Song Cache Limit.
 - **Auto-Updater (GitHub Releases)**: Automatically checks the [Releases Page](https://github.com/dapaaa07/FungChord/releases) on startup, notifies when a newer version is available (toggleable in Settings, **ON by default**), and downloads & launches the seamless Windows update installer.
+- **Android Mobile Build (`.apk`)**: Shares the exact Rust core (`bitchord-core`, `bitchord-innertube`) and SolidJS *Visual Astra* UI via **Tauri v2 Mobile**, featuring a touch-friendly bottom navigation bar, floating mobile mini-player, and Android **`MediaSession`** playback controls (lockscreen, notification shade, Bluetooth headsets).
 
 ---
 
-## Installation (Windows 10 / 11 x64)
+## Installation
 
+### Windows 10 / 11 (x64)
 1. Open the **[FungChord Releases Page](https://github.com/dapaaa07/FungChord/releases)**.
 2. Download either:
    - **`FungChord_<version>_x64-setup.exe`** (Recommended — supports passive `/P /UPDATE` auto-updates)
@@ -73,6 +75,11 @@ Measured on Windows x64 production release (`lto = "fat"`, `opt-level = "s"`, `s
 3. Run the installer. Microsoft Edge WebView2 Runtime is included by default on Windows 11 and bootstrapped automatically on Windows 10 if absent.
 
 > Subsequent updates are checked automatically from inside the app and can be managed in **Settings → About FungChord** or **Settings → Window & system**.
+
+### Android (ARM64)
+1. Open the **[FungChord Releases Page](https://github.com/dapaaa07/FungChord/releases)** on your phone and download **`FungChord_<version>_android_arm64.apk`**.
+2. Install the APK (allow installation from your browser if prompted).
+3. Supports YouTube Music discovery, Multi-Provider Lyrics, Listen Together, Cross Control, Spotify/YouTube cookie sync, and Android lockscreen/Bluetooth `MediaSession`.
 
 ---
 

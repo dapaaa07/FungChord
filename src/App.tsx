@@ -180,8 +180,10 @@ import {
   ytResolveAndProxy,
   ytSearchSongs,
   ytSessionStatus,
+  ytSetCookie,
   ytSignout,
 } from "./lib/tauri";
+import { mobileAudio } from "./lib/mobileAudio";
 import "./styles/astra.css";
 
 type NavPage =
@@ -663,6 +665,8 @@ export function App() {
   const [ytAccountName, setYtAccountName] = createSignal<string | null>(null);
   const [ytAccountAvatar, setYtAccountAvatar] = createSignal<string | null>(null);
   const [ytSigninAwaiting, setYtSigninAwaiting] = createSignal(false);
+  const [ytCookieInput, setYtCookieInput] = createSignal("");
+  const [ytCookieMsg, setYtCookieMsg] = createSignal("");
   const [clientProfile, setClientProfile] =
     createSignal<PlayerClientProfile>("auto");
   const [usePoToken, setUsePoToken] = createSignal(false);
@@ -1810,6 +1814,7 @@ export function App() {
         artist: resolved.player.author || track.artist,
       };
       setCurrentTrack(finalTrack);
+      mobileAudio.setTrackArtwork(finalTrack.thumbnailUrl ?? null);
       retriedWebRemixForVideoId = null;
 
       if (resolved.cachedFilePath || resolved.proxiedAudioUrl) {
@@ -2571,6 +2576,12 @@ export function App() {
     };
 
     window.addEventListener("keydown", onKeyDown);
+    mobileAudio.setCallbacks({
+      onPlay: () => void togglePlayPause(),
+      onPause: () => void togglePlayPause(),
+      onNext: () => void playNextInQueue(),
+      onPrev: () => void playPrevTrack(),
+    });
     const unlistenPartyPromise = listen<PartySessionView>("party://update", (ev) => {
       void applyIncomingPartyUpdate(ev.payload);
     });
@@ -6109,6 +6120,45 @@ export function App() {
                             </button>
                           </Show>
                         </div>
+                        <div style={{ "margin-top": "14px", display: "flex", gap: "8px" }}>
+                          <input
+                            type="password"
+                            class="addon-input"
+                            style={{ height: "38px" }}
+                            placeholder="Optional: paste music.youtube.com cookie header (useful on Android)"
+                            value={ytCookieInput()}
+                            onInput={(e) => setYtCookieInput(e.currentTarget.value)}
+                          />
+                          <button
+                            type="button"
+                            class="pill-btn"
+                            onClick={async () => {
+                              setYtCookieMsg("");
+                              try {
+                                const st = await ytSetCookie(ytCookieInput());
+                                setYtSignedIn(st.signedIn);
+                                setYtAccountName(st.accountName ?? null);
+                                setYtAccountAvatar(st.avatarUrl ?? null);
+                                setYtCookieMsg(
+                                  st.signedIn
+                                    ? `Signed in (${st.accountName || "Google"}).`
+                                    : "YouTube cookie cleared."
+                                );
+                                void loadHome();
+                                void loadSearchBrowse(st.signedIn);
+                              } catch (e) {
+                                setYtCookieMsg(String(e));
+                              }
+                            }}
+                          >
+                            Save Cookie
+                          </button>
+                        </div>
+                        <Show when={ytCookieMsg()}>
+                          <p class="secondary" style={{ "margin-top": "8px", "font-size": "12px" }}>
+                            {ytCookieMsg()}
+                          </p>
+                        </Show>
                       </div>
                     </Show>
 
@@ -8472,6 +8522,56 @@ export function App() {
             </div>
           </footer>
         </div>
+
+        {/* Mobile Bottom Navigation Bar (shown automatically on phones <= 768px / Android) */}
+        <nav class="mobile-bottom-nav" aria-label="Mobile Navigation">
+          <button
+            type="button"
+            classList={{ "mobile-nav-btn": true, active: page() === "home" }}
+            onClick={() => navigate("home")}
+          >
+            <HomeIcon size={20} />
+            <span>Home</span>
+          </button>
+          <button
+            type="button"
+            classList={{ "mobile-nav-btn": true, active: page() === "explore" }}
+            onClick={() => navigate("explore")}
+          >
+            <NewGridIcon size={20} />
+            <span>New</span>
+          </button>
+          <button
+            type="button"
+            classList={{
+              "mobile-nav-btn": true,
+              active: page() === "search" || (page() === "artist" && artistOriginTab() === "search"),
+            }}
+            onClick={() => navigate("search")}
+          >
+            <SearchIcon size={20} />
+            <span>Search</span>
+          </button>
+          <button
+            type="button"
+            classList={{ "mobile-nav-btn": true, active: page() === "library" }}
+            onClick={() => navigate("library")}
+          >
+            <LibraryStackIcon size={20} />
+            <span>Library</span>
+          </button>
+          <button
+            type="button"
+            classList={{ "mobile-nav-btn": true, active: page() === "settings" }}
+            onClick={() => {
+              setSettingsSection(null);
+              navigate("settings");
+            }}
+          >
+            <SettingsIcon size={20} />
+            <span>Settings</span>
+          </button>
+        </nav>
       </div>
 
       {/* Fullscreen Now Playing Overlay */}

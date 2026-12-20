@@ -1,10 +1,12 @@
 use bitchord_core::AudioOutputMode;
+#[cfg(not(target_os = "android"))]
 use cpal::traits::{DeviceTrait, HostTrait};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum AudioDeviceError {
+    #[cfg(not(target_os = "android"))]
     #[error("failed to enumerate audio output devices: {0}")]
     Devices(#[from] cpal::DevicesError),
 }
@@ -22,6 +24,7 @@ pub struct AudioDeviceInfo {
 
 /// Enumerates Windows WASAPI audio output devices via `cpal`.
 /// In Phase 1, `WasapiExclusive` and `Asio` backends will bind directly to these endpoints.
+#[cfg(not(target_os = "android"))]
 pub fn list_output_devices() -> Result<Vec<AudioDeviceInfo>, AudioDeviceError> {
     let host = cpal::default_host();
     let default_name = host
@@ -55,4 +58,16 @@ pub fn list_output_devices() -> Result<Vec<AudioDeviceInfo>, AudioDeviceError> {
     }
 
     Ok(result)
+}
+
+#[cfg(target_os = "android")]
+pub fn list_output_devices() -> Result<Vec<AudioDeviceInfo>, AudioDeviceError> {
+    Ok(vec![AudioDeviceInfo {
+        id: "android-media".to_string(),
+        name: "Android System Audio (MediaSession)".to_string(),
+        is_default: true,
+        default_sample_rate_hz: Some(48_000),
+        default_channels: Some(2),
+        supported_modes: vec![AudioOutputMode::Shared],
+    }])
 }

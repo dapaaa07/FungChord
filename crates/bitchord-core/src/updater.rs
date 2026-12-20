@@ -53,7 +53,23 @@ pub fn is_newer_version(current: &str, candidate: &str) -> bool {
     parse_semver_tuple(candidate) > parse_semver_tuple(current)
 }
 
-fn select_windows_installer(assets: &[GitHubReleaseAsset]) -> Option<&GitHubReleaseAsset> {
+fn select_platform_installer(
+    assets: &[GitHubReleaseAsset],
+    android: bool,
+) -> Option<&GitHubReleaseAsset> {
+    if android {
+        return assets
+            .iter()
+            .find(|a| {
+                let l = a.name.to_ascii_lowercase();
+                l.ends_with(".apk") && l.contains("arm64")
+            })
+            .or_else(|| {
+                assets
+                    .iter()
+                    .find(|a| a.name.to_ascii_lowercase().ends_with(".apk"))
+            });
+    }
     assets
         .iter()
         .find(|a| {
@@ -72,6 +88,11 @@ fn select_windows_installer(assets: &[GitHubReleaseAsset]) -> Option<&GitHubRele
         })
 }
 
+#[cfg(test)]
+fn select_windows_installer(assets: &[GitHubReleaseAsset]) -> Option<&GitHubReleaseAsset> {
+    select_platform_installer(assets, false)
+}
+
 fn build_update_info(current_version: &str, rel: GitHubReleasePayload) -> AppUpdateInfo {
     let latest_clean = rel
         .tag_name
@@ -79,7 +100,7 @@ fn build_update_info(current_version: &str, rel: GitHubReleasePayload) -> AppUpd
         .trim_start_matches(['v', 'V'])
         .to_string();
     let update_available = is_newer_version(current_version, &rel.tag_name);
-    let chosen = select_windows_installer(&rel.assets);
+    let chosen = select_platform_installer(&rel.assets, cfg!(target_os = "android"));
     AppUpdateInfo {
         current_version: current_version.to_string(),
         latest_version: if latest_clean.is_empty() {
@@ -241,5 +262,20 @@ mod tests {
         ];
         let picked = select_windows_installer(&assets).expect("installer selected");
         assert_eq!(picked.name, "FungChord_0.2.0_x64-setup.exe");
+
+        let android_assets = vec![
+            GitHubReleaseAsset {
+                name: "FungChord_0.2.0_x64-setup.exe".into(),
+                browser_download_url: "https://example.com/setup.exe".into(),
+                size: Some(5_300_000),
+            },
+            GitHubReleaseAsset {
+                name: "FungChord_0.2.0_android_arm64.apk".into(),
+                browser_download_url: "https://example.com/app.apk".into(),
+                size: Some(18_000_000),
+            },
+        ];
+        let picked_apk = select_platform_installer(&android_assets, true).expect("apk selected");
+        assert_eq!(picked_apk.name, "FungChord_0.2.0_android_arm64.apk");
     }
 }

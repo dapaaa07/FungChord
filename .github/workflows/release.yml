@@ -122,8 +122,10 @@ jobs:
         with:
           prefix-key: "android"
 
-      - name: Setup Android SDK & NDK (Ubuntu pre-installed or cmdline-tools fallback)
+      - name: Setup Android SDK, NDK & libclang (for bindgen)
         run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang libclang-dev
           if [ -z "${ANDROID_HOME:-}" ] || [ ! -d "${ANDROID_HOME:-}" ]; then
             ANDROID_HOME="/usr/local/lib/android/sdk"
           fi
@@ -141,8 +143,10 @@ jobs:
           fi
           yes | "$SDKMANAGER" --licenses >/dev/null || true
           "$SDKMANAGER" "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
-          echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          NDK_PATH="$ANDROID_HOME/ndk/27.2.12479018"
+          echo "NDK_HOME=$NDK_PATH" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$NDK_PATH" >> "$GITHUB_ENV"
+          echo "BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android=--sysroot=$NDK_PATH/toolchains/llvm/prebuilt/linux-x86_64/sysroot" >> "$GITHUB_ENV"
 
       - name: Install frontend dependencies & build web bundle
         run: |
@@ -171,17 +175,7 @@ jobs:
           print(manifest.read_text(encoding="utf-8"))
           EOF
 
-      - name: Verify Rust Android target check (main branch PR/push fast gate)
-        if: "!startsWith(github.ref, 'refs/tags/v') && github.event_name != 'workflow_dispatch'"
-        run: |
-          CC_aarch64_linux_android="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang" \
-          CXX_aarch64_linux_android="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang++" \
-          AR_aarch64_linux_android="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar" \
-          CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang" \
-          cargo check --manifest-path src-tauri/Cargo.toml --lib --target aarch64-linux-android
-
-      - name: Build Signed Android ARM64 APK (Release / Manual)
-        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+      - name: Build Signed Android ARM64 APK
         id: build_apk
         run: |
           npx tauri android build --apk --target aarch64 --ci
@@ -201,7 +195,6 @@ jobs:
           echo "apk_path=$OUT_APK" >> "$GITHUB_OUTPUT"
 
       - name: Upload Android APK artifact
-        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
           name: FungChord-Android-arm64-APK

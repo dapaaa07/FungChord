@@ -1,0 +1,94 @@
+name: FungChord Desktop CI & Release
+
+on:
+  push:
+    branches: [rust-rewrite, main]
+    tags: ["v*"]
+  pull_request:
+    branches: [rust-rewrite, main]
+  workflow_dispatch:
+
+jobs:
+  check-and-test:
+    name: Typecheck, Frontend Build & Rust Workspace Tests
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install frontend dependencies & build
+        run: |
+          npm ci
+          npm run build
+
+      - name: Run Rust workspace unit tests
+        run: cargo test --workspace --exclude bitchord-desktop
+
+      - name: Cargo check full Tauri desktop crate
+        run: cargo check -p bitchord-desktop
+
+  release-windows:
+    name: Build & Publish Windows Release (.exe & .msi)
+    needs: check-and-test
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: write
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build Tauri release bundles & publish GitHub Release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: v__VERSION__
+          releaseName: "FungChord Desktop v__VERSION__"
+          releaseBody: |
+            ## FungChord Desktop v__VERSION__
+
+            Native **Rust + Tauri v2 + SolidJS** desktop music client inspired by **BitChord Desktop Revived**.
+
+            ### Downloads (Windows x64)
+            - **`FungChord___VERSION___x64-setup.exe`** — Recommended NSIS installer (supports built-in Auto-Updater)
+            - **`FungChord___VERSION___x64_en-US.msi`** — Windows Installer MSI package
+
+            See [`RELEASE.md`](https://github.com/dapaaa07/FungChord/blob/rust-rewrite/RELEASE.md) and [`README.md`](https://github.com/dapaaa07/FungChord/blob/rust-rewrite/README.md) for full features, verified benchmarks (`5.05 MiB` `.exe`, `185 ms` cold startup), and build details.
+          releaseDraft: false
+          prerelease: false
+          args: --bundles nsis,msi
+
+      - name: Verify installer size budget (<= 100 MB) & print SHA256
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem "target\release\bundle" -Recurse -File | Where-Object { $_.Extension -in ".exe", ".msi" }
+          foreach ($f in $files) {
+            $mb = [math]::Round($f.Length / 1MB, 2)
+            $hash = (Get-FileHash $f.FullName -Algorithm SHA256).Hash
+            Write-Host "$($f.Name): $mb MB (SHA256: $hash)"
+            if ($f.Length -gt 100MB) { throw "Installer $($f.Name) exceeded 100 MB budget ($mb MB)" }
+          }

@@ -1,12 +1,18 @@
+import { listen } from "@tauri-apps/api/event";
 import { For, Show, createEffect, createSignal, onCleanup, onMount } from "solid-js";
 import { FullscreenPlayer, type FullscreenLayoutMode } from "./components/FullscreenPlayer";
 import {
   BitChordLogoIcon,
+  BlendContrastIcon,
+  CheckIcon,
   ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
+  CloudIcon,
   DatabaseIcon,
+  DiscordIcon,
   DownloadIcon,
+  DropletBlurIcon,
   ExpandIcon,
   FungChordLogoIcon,
   GaugeIcon,
@@ -22,6 +28,7 @@ import {
   MoodFocusIcon,
   MoodRelaxIcon,
   MoodSparkleIcon,
+  MoreDotsIcon,
   NewGridIcon,
   NextIcon,
   PaletteBrushIcon,
@@ -34,6 +41,7 @@ import {
   QueueIcon,
   RadioIcon,
   RefreshIcon,
+  RunnerMotionIcon,
   SearchIcon,
   SettingsIcon,
   ShuffleIcon,
@@ -42,10 +50,13 @@ import {
   SpeakerIcon,
   SpotifyIcon,
   StarIcon,
+  TrashIcon,
   UserIcon,
   UsersGroupIcon,
   VolumeIcon,
+  WaveformIcon,
   WifiWaveIcon,
+  ZapBoltIcon,
 } from "./components/Icons";
 import { LyricsView } from "./components/LyricsView";
 import {
@@ -54,25 +65,50 @@ import {
   QuickSearchModal,
   ShortcutsModal,
 } from "./components/Modals";
+import {
+  SongInfoModal,
+  TrackContextMenu,
+  type TrackContextMenuState,
+} from "./components/TrackContextMenu";
 import { TrackArt } from "./components/TrackArt";
 import { type RgbColor, extractDominantColor, formatMs } from "./lib/artwork";
 import {
+  type AddonSourceConfig,
+  type AddonTestResult,
+  type AppUpdateInfo,
   type ArtistPageResult,
   type AudioDeviceInfo,
   type AudioOutputMode,
   type AudioPipelineState,
+  type AudioQuality,
+  type CrossControlCommand,
+  type CrossControlStatus,
+  type DiscordRpcStatus,
+  type DownloadedTrackInfo,
   type DspSettings,
   type EngineStatus,
   type HomeShelf,
+  type LocalHostStatus,
+  type LyricsProviderConfig,
+  type LyricsProviderTestResult,
   type LyricsResult,
   type MoodGenreSection,
   type MoodGenreTile,
+  type PartySessionView,
+  type PerfTrimResult,
   type PlayerClientProfile,
+  type ProcessPerfMetrics,
   type SearchFilter,
   type SearchSuggestionsResult,
   type SearchTrackResult,
+  type SongCacheStats,
+  type SpotifyPlaylist,
+  type SpotifyTrack,
   type TrackProbeResult,
+  type UpdateProgressEvent,
   type YtResolvedPlayback,
+  appCheckUpdate,
+  appDownloadAndInstallUpdate,
   audioGetDsp,
   audioGetState,
   audioPause,
@@ -80,15 +116,59 @@ import {
   audioPlayUrl,
   audioResume,
   audioSeekMs,
+  audioSetFadeGain,
   audioSetOutputConfig,
   audioStop,
   audioUpdateDsp,
+  crossControlStart,
+  crossControlStatus,
+  crossControlStop,
+  crossControlUpdateState,
+  discordProbeIpc,
+  discordUpdatePresence,
+  downloadsDefaultDir,
+  downloadsDeleteFile,
+  downloadsListFiles,
+  downloadsOpenInExplorer,
+  downloadsPickFolder,
+  downloadsSaveTrack,
   fetchArtworkDataUrl,
   getEngineStatus,
   listAudioDevices,
   lyricsGet,
+  lyricsTestProvider,
+  openExternalUrl,
+  osSetMediaKeys,
+  osSetTrayBehavior,
+  osdLyricsToggle,
+  osdLyricsUpdate,
+  partyControl,
+  partyCreate,
+  partyHostStart,
+  partyHostStatus,
+  partyHostStop,
+  partyJoin,
+  partyLeave,
+  partyStatus,
+  perfApplyMode,
+  perfGetMetrics,
   probeLocalAudio,
+  scrobbleDispatch,
+  scrobbleLastFmAuth,
+  scrobbleValidateListenBrainz,
+  scrobbleValidateResonance,
   setWindowTheme,
+  sourceTestAddon,
+  spotifyCompleteSignin,
+  spotifyGetPlaylists,
+  spotifyGetPlaylistTracks,
+  spotifyOpenSignin,
+  spotifySessionStatus,
+  spotifySetCookie,
+  spotifySignout,
+  storageClearSongCache,
+  storageEnforceCacheLimit,
+  storageGetSongCacheStats,
   ytBrowseCategoryTracks,
   ytCompleteSignin,
   ytGetArtistPage,
@@ -270,6 +350,129 @@ function loadInitialSubscribedArtists(): SubscribedArtist[] {
   }
 }
 
+function loadInitialAudioQuality(): AudioQuality {
+  const saved = localStorage.getItem("bitchord_audio_quality");
+  if (saved === "low" || saved === "medium" || saved === "high" || saved === "lossless") {
+    return saved;
+  }
+  return "lossless";
+}
+
+function loadInitialAddonSources(): AddonSourceConfig[] {
+  try {
+    const parsed = JSON.parse(localStorage.getItem("bitchord_addon_sources") || "[]");
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+const AUDIO_QUALITY_OPTIONS: { id: AudioQuality; label: string; sub: string }[] = [
+  { id: "low", label: "Low", sub: "~64 kbps · smallest download" },
+  { id: "medium", label: "Medium", sub: "Best available · ~171 kbps Opus" },
+  { id: "high", label: "High", sub: "JioSaavn up to 320kbps, YouTube fallback" },
+  {
+    id: "lossless",
+    label: "Lossless",
+    sub: "Your addons + JioSaavn, bit-exact where available",
+  },
+];
+
+function audioQualityLabel(q: AudioQuality): string {
+  return AUDIO_QUALITY_OPTIONS.find((item) => item.id === q)?.label ?? "Lossless";
+}
+
+const DEFAULT_LYRICS_PROVIDERS: LyricsProviderConfig[] = [
+  {
+    id: "lrc_red",
+    name: "lrc.red",
+    kind: "builtin",
+    enabled: true,
+    detail: "Apple timings by recording, syllable by syllable",
+    wordSynced: true,
+  },
+  {
+    id: "bini_lyrics",
+    name: "BiniLyrics",
+    kind: "builtin",
+    enabled: true,
+    detail: "Apple Music TTML matched on the recording itself",
+    wordSynced: true,
+  },
+  {
+    id: "better_lyrics",
+    name: "BetterLyrics",
+    kind: "builtin",
+    enabled: true,
+    detail: "Apple Music timings, word by word",
+    wordSynced: true,
+  },
+  {
+    id: "better_lyrics_portato",
+    name: "BetterLyrics Portato",
+    kind: "builtin",
+    enabled: true,
+    detail: "QQ Music karaoke timings through BetterLyrics",
+    wordSynced: true,
+  },
+  {
+    id: "lyrics_plus",
+    name: "LyricsPlus",
+    kind: "builtin",
+    enabled: true,
+    detail: "Syllable by syllable, on community mirrors",
+    wordSynced: true,
+  },
+  {
+    id: "unison",
+    name: "Unison",
+    kind: "builtin",
+    enabled: true,
+    detail: "Contributed by listeners, so it has what nobody licensed",
+    wordSynced: true,
+  },
+  {
+    id: "kugou",
+    name: "KuGou",
+    kind: "builtin",
+    enabled: true,
+    detail: "Whole lines, strong outside the English catalogue",
+    wordSynced: false,
+  },
+  {
+    id: "lrclib",
+    name: "LRCLIB",
+    kind: "builtin",
+    enabled: true,
+    detail: "Whole lines only, and always up",
+    wordSynced: false,
+  },
+];
+
+function loadInitialLyricsProviders(): LyricsProviderConfig[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem("bitchord_lyrics_providers") || "null");
+    if (!Array.isArray(raw) || raw.length === 0) return DEFAULT_LYRICS_PROVIDERS;
+    const byId = new Map(DEFAULT_LYRICS_PROVIDERS.map((p) => [p.id, p]));
+    const restored: LyricsProviderConfig[] = [];
+    for (const item of raw) {
+      if (item && item.kind === "custom" && item.url) {
+        restored.push(item);
+      } else if (item && byId.has(item.id)) {
+        restored.push({ ...byId.get(item.id)!, enabled: item.enabled !== false });
+      }
+    }
+    for (const def of DEFAULT_LYRICS_PROVIDERS) {
+      if (!restored.some((r) => r.id === def.id)) {
+        restored.push(def);
+      }
+    }
+    return restored;
+  } catch {
+    return DEFAULT_LYRICS_PROVIDERS;
+  }
+}
+
 export function App() {
   // Navigation & Theme
   const [page, setPage] = createSignal<NavPage>("home");
@@ -341,7 +544,78 @@ export function App() {
   const [settingsSearch, setSettingsSearch] = createSignal("");
   const [settingsSection, setSettingsSection] = createSignal<string | null>(null);
   const [directSourceStream, setDirectSourceStream] = createSignal(true);
+  const [audioQuality, setAudioQuality] = createSignal<AudioQuality>(
+    loadInitialAudioQuality()
+  );
+  const [jiosaavnEnabled, setJiosaavnEnabled] = createSignal<boolean>(
+    localStorage.getItem("bitchord_jiosaavn_enabled") !== "0"
+  );
+  const [addonSources, setAddonSources] = createSignal<AddonSourceConfig[]>(
+    loadInitialAddonSources()
+  );
+  const [addSourceModalOpen, setAddSourceModalOpen] = createSignal(false);
+  const [addonUrlInput, setAddonUrlInput] = createSignal("");
+  const [addonNameInput, setAddonNameInput] = createSignal("");
+  const [addonTestResult, setAddonTestResult] = createSignal<AddonTestResult | null>(null);
+  const [addonTesting, setAddonTesting] = createSignal(false);
   const [autoAdvanceEnabled, setAutoAdvanceEnabled] = createSignal(true);
+  const [crossfadeSecs, setCrossfadeSecs] = createSignal<number>(
+    Number(localStorage.getItem("bitchord_crossfade_secs") || "0") || 0
+  );
+  const [sleepTimerMode, setSleepTimerMode] = createSignal<"off" | "track" | "timer">("off");
+  const [sleepEndAtMs, setSleepEndAtMs] = createSignal<number | null>(null);
+  const [sleepRemainingLabel, setSleepRemainingLabel] = createSignal("");
+  const [minimizeToTray, setMinimizeToTray] = createSignal<boolean>(
+    localStorage.getItem("bitchord_minimize_to_tray") === "1"
+  );
+  const [mediaKeysEnabled, setMediaKeysEnabled] = createSignal<boolean>(
+    localStorage.getItem("bitchord_media_keys") !== "0"
+  );
+  const [osdLyricsOpen, setOsdLyricsOpen] = createSignal(false);
+  const [crossStatus, setCrossStatus] = createSignal<CrossControlStatus | null>(null);
+  const [crossPortInput, setCrossPortInput] = createSignal(
+    localStorage.getItem("bitchord_cross_port") || "9753"
+  );
+  const [crossAutoStart, setCrossAutoStart] = createSignal(
+    localStorage.getItem("bitchord_cross_autostart") === "1"
+  );
+  const [crossBusy, setCrossBusy] = createSignal(false);
+  const [crossMsg, setCrossMsg] = createSignal("");
+  const [backupStatusMsg, setBackupStatusMsg] = createSignal("");
+  const [updateNotifEnabled, setUpdateNotifEnabled] = createSignal<boolean>(
+    localStorage.getItem("bitchord_update_notif") !== "0"
+  );
+  const [autoInstallUpdates, setAutoInstallUpdates] = createSignal<boolean>(
+    localStorage.getItem("bitchord_auto_install_updates") !== "0"
+  );
+  const [updateChecking, setUpdateChecking] = createSignal(false);
+  const [updateInstalling, setUpdateInstalling] = createSignal(false);
+  const [updateInfo, setUpdateInfo] = createSignal<AppUpdateInfo | null>(null);
+  const [updateProgress, setUpdateProgress] = createSignal<UpdateProgressEvent | null>(null);
+  const [updateError, setUpdateError] = createSignal("");
+  const [updateBannerDismissed, setUpdateBannerDismissed] = createSignal(false);
+  const [trackContextMenu, setTrackContextMenu] =
+    createSignal<TrackContextMenuState | null>(null);
+  const [songInfoTrack, setSongInfoTrack] = createSignal<SearchTrackResult | null>(null);
+  const [likedTrackIds, setLikedTrackIds] = createSignal<string[]>(
+    (() => {
+      try {
+        return JSON.parse(localStorage.getItem("bitchord_liked_tracks") || "[]");
+      } catch {
+        return [];
+      }
+    })()
+  );
+  const [dislikedTrackIds, setDislikedTrackIds] = createSignal<string[]>(
+    (() => {
+      try {
+        return JSON.parse(localStorage.getItem("bitchord_disliked_tracks") || "[]");
+      } catch {
+        return [];
+      }
+    })()
+  );
+  const [actionToast, setActionToast] = createSignal("");
   const [explicitContentAllowed, setExplicitContentAllowed] = createSignal(true);
   const [appLanguage, setAppLanguage] = createSignal("English");
   const [subscribedArtists, setSubscribedArtists] = createSignal<SubscribedArtist[]>(
@@ -378,6 +652,7 @@ export function App() {
     spatialEnabled: false,
     loudnessNormEnabled: true,
     targetLufs: -14,
+    playbackSpeed: 1,
   });
 
   // Local Files & YouTube Session
@@ -392,10 +667,152 @@ export function App() {
     createSignal<PlayerClientProfile>("auto");
   const [usePoToken, setUsePoToken] = createSignal(false);
 
+  // Account & Integrations (Spotify, Discord RPC, ListenBrainz, Resonance Custom Server, Last.fm)
+  const [spotifyConnected, setSpotifyConnected] = createSignal(false);
+  const [spotifySigninAwaiting, setSpotifySigninAwaiting] = createSignal(false);
+  const [spotifyCookieInput, setSpotifyCookieInput] = createSignal(
+    localStorage.getItem("bitchord_spotify_spdc") || ""
+  );
+  const [spotifyPlaylists, setSpotifyPlaylists] = createSignal<SpotifyPlaylist[]>([]);
+  const [spotifyLoading, setSpotifyLoading] = createSignal(false);
+  const [spotifyMsg, setSpotifyMsg] = createSignal("");
+  const [selectedSpotifyPlaylist, setSelectedSpotifyPlaylist] =
+    createSignal<SpotifyPlaylist | null>(null);
+  const [selectedSpotifyTracks, setSelectedSpotifyTracks] = createSignal<SpotifyTrack[]>([]);
+  const [spotifyPlaylistLoading, setSpotifyPlaylistLoading] = createSignal(false);
+
+  const [discordEnabled, setDiscordEnabled] = createSignal(
+    localStorage.getItem("bitchord_discord_enabled") === "1"
+  );
+  const [discordShowButtons, setDiscordShowButtons] = createSignal(
+    localStorage.getItem("bitchord_discord_buttons") !== "0"
+  );
+  const [discordStatus, setDiscordStatus] = createSignal<DiscordRpcStatus>({
+    connected: false,
+    mode: "ipc",
+    message: "Not connected",
+  });
+
+  const [listenBrainzEnabled, setListenBrainzEnabled] = createSignal(
+    localStorage.getItem("bitchord_lb_enabled") === "1"
+  );
+  const [listenBrainzToken, setListenBrainzToken] = createSignal(
+    localStorage.getItem("bitchord_lb_token") || ""
+  );
+  const [listenBrainzUsername, setListenBrainzUsername] = createSignal(
+    localStorage.getItem("bitchord_lb_user") || ""
+  );
+  const [listenBrainzMsg, setListenBrainzMsg] = createSignal("");
+
+  const [resonanceEnabled, setResonanceEnabled] = createSignal(
+    localStorage.getItem("bitchord_res_enabled") === "1"
+  );
+  const [resonanceServer, setResonanceServer] = createSignal(
+    localStorage.getItem("bitchord_res_server") || ""
+  );
+  const [resonanceUsername, setResonanceUsername] = createSignal(
+    localStorage.getItem("bitchord_res_user") || ""
+  );
+  const [resonanceApiKey, setResonanceApiKey] = createSignal(
+    localStorage.getItem("bitchord_res_key") || ""
+  );
+  const [resonanceMsg, setResonanceMsg] = createSignal("");
+
+  const [lastFmEnabled, setLastFmEnabled] = createSignal(
+    localStorage.getItem("bitchord_lfm_enabled") === "1"
+  );
+  const [lastFmApiKey, setLastFmApiKey] = createSignal(
+    localStorage.getItem("bitchord_lfm_apikey") || ""
+  );
+  const [lastFmSecret, setLastFmSecret] = createSignal(
+    localStorage.getItem("bitchord_lfm_secret") || ""
+  );
+  const [lastFmSessionKey, setLastFmSessionKey] = createSignal(
+    localStorage.getItem("bitchord_lfm_sk") || ""
+  );
+  const [lastFmUsername, setLastFmUsername] = createSignal(
+    localStorage.getItem("bitchord_lfm_user") || ""
+  );
+  const [lastFmPassword, setLastFmPassword] = createSignal("");
+  const [lastFmMsg, setLastFmMsg] = createSignal("");
+
+  // Performance & Potato Mode MVP
+  const [reduceAnimation, setReduceAnimation] = createSignal(
+    localStorage.getItem("bitchord_perf_reduce_motion") === "1"
+  );
+  const [reduceBlur, setReduceBlur] = createSignal(
+    localStorage.getItem("bitchord_perf_reduce_blur") === "1"
+  );
+  const [disableBlend, setDisableBlend] = createSignal(
+    localStorage.getItem("bitchord_perf_disable_blend") === "1"
+  );
+  const [potatoMode, setPotatoMode] = createSignal(
+    localStorage.getItem("bitchord_perf_potato_mode") === "1"
+  );
+  const [perfTrimInfo, setPerfTrimInfo] = createSignal<PerfTrimResult | null>(null);
+  const [perfMetrics, setPerfMetrics] = createSignal<ProcessPerfMetrics | null>(null);
+
+  // Listen Together (Rust Client + Optional Built-in Rust Axum Host Server)
+  const [partyServerUrl, setPartyServerUrl] = createSignal(
+    localStorage.getItem("bitchord_party_server") || "https://api.bitchord.kushagrasingh.in"
+  );
+  const [partyJoinCode, setPartyJoinCode] = createSignal("");
+  const [partyDisplayName, setPartyDisplayName] = createSignal(
+    localStorage.getItem("bitchord_party_name") || ""
+  );
+  const [partyBusy, setPartyBusy] = createSignal(false);
+  const [partyMsg, setPartyMsg] = createSignal("");
+  const [partyView, setPartyView] = createSignal<PartySessionView | null>(null);
+  const [localHostStatus, setLocalHostStatus] = createSignal<LocalHostStatus>({
+    running: false,
+    url: null,
+    lanUrl: null,
+    port: null,
+  });
+
+  // Downloads Folder Configuration & Offline Files
+  const [downloadsDir, setDownloadsDir] = createSignal(
+    localStorage.getItem("bitchord_downloads_dir") || ""
+  );
+  const [downloadsDirDraft, setDownloadsDirDraft] = createSignal(
+    localStorage.getItem("bitchord_downloads_dir") || ""
+  );
+  const [downloadedFiles, setDownloadedFiles] = createSignal<DownloadedTrackInfo[]>([]);
+  const [downloadsMsg, setDownloadsMsg] = createSignal("");
+  const [downloadingVideoId, setDownloadingVideoId] = createSignal<string | null>(null);
+
+  // Song Cache Limit
+  const initialCacheMb = Number(localStorage.getItem("bitchord_song_cache_limit_mb") ?? "512");
+  const [songCacheLimitMb, setSongCacheLimitMb] = createSignal<number>(
+    Number.isFinite(initialCacheMb) && initialCacheMb >= 0 ? initialCacheMb : 512
+  );
+  const [songCacheStats, setSongCacheStats] = createSignal<SongCacheStats | null>(null);
+
+  // Lyrics Providers (BitChord Waterfall + Custom HTTP Providers)
+  const [lyricsProviders, setLyricsProviders] = createSignal<LyricsProviderConfig[]>(
+    loadInitialLyricsProviders()
+  );
+  const [addLyricsProvOpen, setAddLyricsProvOpen] = createSignal(false);
+  const [lyricsProvNameInput, setLyricsProvNameInput] = createSignal("");
+  const [lyricsProvUrlInput, setLyricsProvUrlInput] = createSignal("");
+  const [lyricsProvTestResult, setLyricsProvTestResult] =
+    createSignal<LyricsProviderTestResult | null>(null);
+  const [lyricsProvTesting, setLyricsProvTesting] = createSignal(false);
+
+  const getPartyDeviceId = () => {
+    let id = localStorage.getItem("bitchord_device_id");
+    if (!id) {
+      id = `win-${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`;
+      localStorage.setItem("bitchord_device_id", id);
+    }
+    return id;
+  };
+
   let prevWasPlaying = false;
   let manualStopLock = false;
   let advancingAuto = false;
   let retriedWebRemixForVideoId: string | null = null;
+  let scrobbledTrackKey: string | null = null;
   let suggestionTimer: number | undefined;
   let suggestionReqSeq = 0;
 
@@ -416,6 +833,440 @@ export function App() {
     );
     setSearchQueryHistory(next);
     localStorage.setItem("bitchord_search_queries", JSON.stringify(next));
+  };
+
+  const refreshSongCacheStats = async () => {
+    try {
+      setSongCacheStats(await storageGetSongCacheStats());
+    } catch {
+      // ignore
+    }
+  };
+
+  const openSpotifyPlaylist = async (pl: SpotifyPlaylist) => {
+    setSelectedPlaylistId(null);
+    setSelectedSpotifyPlaylist(pl);
+    setLibraryTab("playlists");
+    navigate("library");
+    setSpotifyPlaylistLoading(true);
+    try {
+      const tracks = await spotifyGetPlaylistTracks(pl.id);
+      setSelectedSpotifyTracks(tracks);
+    } catch (e) {
+      setStatusError(String(e));
+      setSelectedSpotifyTracks([]);
+    } finally {
+      setSpotifyPlaylistLoading(false);
+    }
+  };
+
+  const playSpotifyTrack = async (sp: SpotifyTrack) => {
+    setResolvingTrack(true);
+    setStatusError("");
+    try {
+      const q = `${sp.title} ${sp.artist}`.trim();
+      const hits = await ytSearchSongs(q, "songs");
+      const first = hits[0] ?? (await ytSearchSongs(q, "all"))[0];
+      if (!first || !first.videoId) {
+        setStatusError(`No YouTube Music match found for "${sp.title}"`);
+        return;
+      }
+      await playTrack({
+        ...first,
+        thumbnailUrl: sp.imageUrl || first.thumbnailUrl,
+      });
+    } catch (e) {
+      setStatusError(String(e));
+    } finally {
+      setResolvingTrack(false);
+    }
+  };
+
+  const updateSongCacheLimit = async (limitMb: number) => {
+    setSongCacheLimitMb(limitMb);
+    localStorage.setItem("bitchord_song_cache_limit_mb", String(limitMb));
+    try {
+      setSongCacheStats(await storageEnforceCacheLimit(limitMb));
+    } catch {
+      // ignore
+    }
+  };
+
+  const persistLyricsProviders = (next: LyricsProviderConfig[]) => {
+    setLyricsProviders(next);
+    localStorage.setItem("bitchord_lyrics_providers", JSON.stringify(next));
+  };
+
+  const toggleLyricsProvider = (id: string) => {
+    persistLyricsProviders(
+      lyricsProviders().map((p) => (p.id === id ? { ...p, enabled: !p.enabled } : p))
+    );
+  };
+
+  const moveLyricsProvider = (idx: number, dir: -1 | 1) => {
+    const list = [...lyricsProviders()];
+    const target = idx + dir;
+    if (target < 0 || target >= list.length) return;
+    [list[idx], list[target]] = [list[target], list[idx]];
+    persistLyricsProviders(list);
+  };
+
+  const removeLyricsProvider = (id: string) => {
+    persistLyricsProviders(lyricsProviders().filter((p) => p.id !== id));
+  };
+
+  const openAddLyricsProviderModal = () => {
+    setLyricsProvNameInput("");
+    setLyricsProvUrlInput("");
+    setLyricsProvTestResult(null);
+    setAddLyricsProvOpen(true);
+  };
+
+  const handleTestLyricsProvider = async () => {
+    const url = lyricsProvUrlInput().trim();
+    if (!url) return;
+    const name = lyricsProvNameInput().trim() || "Custom Lyrics";
+    setLyricsProvTesting(true);
+    setLyricsProvTestResult(null);
+    try {
+      setLyricsProvTestResult(await lyricsTestProvider(name, url));
+    } catch (e) {
+      setLyricsProvTestResult({
+        ok: false,
+        lineCount: 0,
+        synced: false,
+        message: String(e),
+      });
+    } finally {
+      setLyricsProvTesting(false);
+    }
+  };
+
+  const handleSaveLyricsProvider = () => {
+    const url = lyricsProvUrlInput().trim();
+    if (!url) return;
+    const name = lyricsProvNameInput().trim() || "Custom Lyrics";
+    const entry: LyricsProviderConfig = {
+      id: `custom-lyrics-${Date.now()}`,
+      name,
+      kind: "custom",
+      enabled: true,
+      url,
+      detail: `Custom HTTP endpoint · ${url}`,
+      wordSynced: false,
+    };
+    persistLyricsProviders([entry, ...lyricsProviders()]);
+    setAddLyricsProvOpen(false);
+  };
+
+  const refreshDownloadsList = async (dirOverride?: string) => {
+    const dir = (dirOverride ?? downloadsDir()).trim();
+    if (!dir) return;
+    try {
+      const files = await downloadsListFiles(dir);
+      setDownloadedFiles(files);
+    } catch (e) {
+      setDownloadsMsg(String(e));
+    }
+  };
+
+  const updateDownloadsFolder = async (dir: string) => {
+    const clean = dir.trim();
+    if (!clean) return;
+    setDownloadsDir(clean);
+    setDownloadsDirDraft(clean);
+    localStorage.setItem("bitchord_downloads_dir", clean);
+    setDownloadsMsg(`Downloads folder saved: ${clean}`);
+    await refreshDownloadsList(clean);
+  };
+
+  const handleBrowseDownloadsFolder = async () => {
+    setDownloadsMsg("");
+    try {
+      const picked = await downloadsPickFolder(downloadsDir() || null);
+      if (picked) {
+        await updateDownloadsFolder(picked);
+      }
+    } catch (e) {
+      setDownloadsMsg(String(e));
+    }
+  };
+
+  const handleOpenDownloadsExplorer = async (pathOverride?: string, selectFile = false) => {
+    setDownloadsMsg("");
+    try {
+      let target = (pathOverride ?? downloadsDir()).trim();
+      if (!target) {
+        target = await downloadsDefaultDir();
+        await updateDownloadsFolder(target);
+      }
+      await downloadsOpenInExplorer(target, selectFile);
+    } catch (e) {
+      setDownloadsMsg(String(e));
+    }
+  };
+
+  const handleDownloadTrack = async (track: SearchTrackResult) => {
+    if (!track.videoId || downloadingVideoId()) return;
+    setDownloadingVideoId(track.videoId);
+    setDownloadsMsg(`Downloading "${track.title}"...`);
+    try {
+      let dir = downloadsDir().trim();
+      if (!dir) {
+        dir = await downloadsDefaultDir();
+        await updateDownloadsFolder(dir);
+      }
+      const durMs = parseDurationHintMs(track.duration);
+      const saved = await downloadsSaveTrack({
+        targetDir: dir,
+        videoId: track.videoId,
+        title: track.title,
+        artist: track.artist,
+        durationSec: durMs ? Math.round(durMs / 1000) : null,
+        clientProfile: clientProfile(),
+        usePotoken: usePoToken(),
+        quality: audioQuality(),
+        jiosaavnEnabled: jiosaavnEnabled(),
+        addons: addonSources(),
+      });
+      setDownloadsMsg(`Saved: ${saved.fileName}`);
+      await refreshDownloadsList(dir);
+    } catch (e) {
+      setDownloadsMsg(`Download failed: ${String(e)}`);
+    } finally {
+      setDownloadingVideoId(null);
+    }
+  };
+
+  const playDownloadedTrack = async (item: DownloadedTrackInfo) => {
+    setStatusError("");
+    manualStopLock = true;
+    setCurrentTrack({
+      videoId: `local:${item.filePath}`,
+      title: item.fileName.replace(/\.[^.]+$/, ""),
+      artist: "Offline Download",
+      duration: null,
+      thumbnailUrl: null,
+    });
+    try {
+      const next = await audioPlayFile(
+        item.filePath,
+        item.fileName.replace(/\.[^.]+$/, ""),
+        "Offline Download"
+      );
+      manualStopLock = false;
+      setAudioState(next);
+      if (next.lastError) setStatusError(next.lastError);
+    } catch (e) {
+      manualStopLock = false;
+      setStatusError(String(e));
+    }
+  };
+
+  const syncDiscordPresence = (
+    trackOverride?: SearchTrackResult | null,
+    isPlayingOverride?: boolean,
+    posMsOverride?: number,
+    durMsOverride?: number | null
+  ) => {
+    if (!discordEnabled()) {
+      void discordUpdatePresence(null).catch(() => {});
+      return;
+    }
+    const active = trackOverride !== undefined ? trackOverride : currentTrack();
+    const st = audioState();
+    const playing =
+      isPlayingOverride !== undefined
+        ? isPlayingOverride
+        : st.isPlaying && !st.isPaused;
+    if (!active || !playing) {
+      void discordUpdatePresence(null)
+        .then(setDiscordStatus)
+        .catch(() => {});
+      return;
+    }
+    const qualityStr =
+      resolvedPlayback()?.resolvedSource?.qualityLabel ??
+      audioQualityLabel(audioQuality());
+    void discordUpdatePresence({
+      title: active.title,
+      artist: active.artist,
+      artworkUrl: active.thumbnailUrl ?? null,
+      videoId: active.videoId || null,
+      positionMs: posMsOverride ?? st.positionMs ?? 0,
+      durationMs: durMsOverride ?? st.durationMs ?? null,
+      qualityLabel: qualityStr,
+      isPlaying: true,
+      showButtons: discordShowButtons(),
+    })
+      .then(setDiscordStatus)
+      .catch(() => {});
+  };
+
+  const dispatchTrackScrobble = (
+    track: SearchTrackResult,
+    playingNow: boolean,
+    durationMs: number | null
+  ) => {
+    if (
+      !listenBrainzEnabled() &&
+      !resonanceEnabled() &&
+      !lastFmEnabled()
+    ) {
+      return;
+    }
+    const cleanArtist =
+      track.artist.replace(/\s*-\s*Topic$/i, "").trim() || "Unknown Artist";
+    void scrobbleDispatch({
+      artist: cleanArtist,
+      title: track.title,
+      album: null,
+      durationMs,
+      playingNow,
+      listenbrainzEnabled: listenBrainzEnabled() && !!listenBrainzToken().trim(),
+      listenbrainzToken: listenBrainzToken().trim() || null,
+      resonanceEnabled:
+        resonanceEnabled() &&
+        !!resonanceServer().trim() &&
+        !!resonanceUsername().trim() &&
+        !!resonanceApiKey().trim(),
+      resonanceServer: resonanceServer().trim() || null,
+      resonanceUsername: resonanceUsername().trim() || null,
+      resonanceApiKey: resonanceApiKey().trim() || null,
+      lastfmEnabled:
+        lastFmEnabled() &&
+        !!lastFmApiKey().trim() &&
+        !!lastFmSecret().trim() &&
+        !!lastFmSessionKey().trim(),
+      lastfmApiKey: lastFmApiKey().trim() || null,
+      lastfmSecret: lastFmSecret().trim() || null,
+      lastfmSessionKey: lastFmSessionKey().trim() || null,
+    }).catch(() => {});
+  };
+
+  const selectAudioQuality = (q: AudioQuality) => {
+    setAudioQuality(q);
+    localStorage.setItem("bitchord_audio_quality", q);
+  };
+
+  const toggleJioSaavnSource = () => {
+    setJiosaavnEnabled((prev) => {
+      const next = !prev;
+      localStorage.setItem("bitchord_jiosaavn_enabled", next ? "1" : "0");
+      return next;
+    });
+  };
+
+  const persistAddons = (next: AddonSourceConfig[]) => {
+    setAddonSources(next);
+    localStorage.setItem("bitchord_addon_sources", JSON.stringify(next));
+  };
+
+  const toggleAddonEnabled = (id: string) => {
+    persistAddons(
+      addonSources().map((a) => (a.id === id ? { ...a, enabled: !a.enabled } : a))
+    );
+  };
+
+  const moveAddonPriority = (idx: number, dir: -1 | 1) => {
+    const list = [...addonSources()];
+    const target = idx + dir;
+    if (target < 0 || target >= list.length) return;
+    [list[idx], list[target]] = [list[target], list[idx]];
+    persistAddons(list);
+  };
+
+  const removeAddonSource = (id: string) => {
+    persistAddons(addonSources().filter((a) => a.id !== id));
+  };
+
+  const openAddSourceModal = () => {
+    setAddonUrlInput("");
+    setAddonNameInput("");
+    setAddonTestResult(null);
+    setAddSourceModalOpen(true);
+  };
+
+  const handleTestAddonUrl = async () => {
+    const raw = addonUrlInput().trim();
+    if (!raw) return;
+    setAddonTesting(true);
+    setAddonTestResult(null);
+    try {
+      const res = await sourceTestAddon(raw);
+      setAddonTestResult(res);
+      if (res.ok && !addonNameInput().trim() && res.name) {
+        setAddonNameInput(res.name);
+      }
+    } catch (e) {
+      setAddonTestResult({
+        ok: false,
+        normalizedUrl: raw,
+        id: "",
+        name: "",
+        version: "",
+        resources: [],
+        trackCountProbe: null,
+        supportsLossless: false,
+        qualityOptions: [],
+        message: String(e),
+      });
+    } finally {
+      setAddonTesting(false);
+    }
+  };
+
+  const handleSaveAddonSource = async () => {
+    const raw = addonUrlInput().trim();
+    if (!raw) return;
+    setAddonTesting(true);
+    try {
+      const currentRes = addonTestResult();
+      const tested =
+        currentRes && currentRes.ok && currentRes.normalizedUrl
+          ? currentRes
+          : await sourceTestAddon(raw);
+      setAddonTestResult(tested);
+      if (!tested.ok) {
+        return;
+      }
+      const cleanName = addonNameInput().trim() || tested.name || "Addon Server";
+      const existingIdx = addonSources().findIndex(
+        (a) => a.url === tested.normalizedUrl || a.id === tested.id
+      );
+      const entry: AddonSourceConfig = {
+        id: tested.id || `addon-${Date.now()}`,
+        name: cleanName,
+        url: tested.normalizedUrl,
+        enabled: true,
+        version: tested.version || undefined,
+        supportsLossless: tested.supportsLossless,
+        qualityOptions: tested.qualityOptions,
+      };
+      if (existingIdx >= 0) {
+        const next = [...addonSources()];
+        next[existingIdx] = entry;
+        persistAddons(next);
+      } else {
+        persistAddons([...addonSources(), entry]);
+      }
+      setAddSourceModalOpen(false);
+    } catch (e) {
+      setAddonTestResult({
+        ok: false,
+        normalizedUrl: raw,
+        id: "",
+        name: "",
+        version: "",
+        resources: [],
+        trackCountProbe: null,
+        supportsLossless: false,
+        qualityOptions: [],
+        message: String(e),
+      });
+    } finally {
+      setAddonTesting(false);
+    }
   };
 
   const handleSearchInput = (val: string) => {
@@ -481,8 +1332,47 @@ export function App() {
     const t = theme();
     document.documentElement.setAttribute("data-theme", t);
     localStorage.setItem("bitchord_theme", t);
-    setWindowTheme(t !== "light").catch(() => {});
+    if (!potatoMode()) {
+      setWindowTheme(t !== "light").catch(() => {});
+    }
   });
+
+  createEffect(() => {
+    const potato = potatoMode();
+    const motion = reduceAnimation() || potato;
+    const blur = reduceBlur() || potato;
+    const blend = disableBlend() || potato;
+    const root = document.documentElement;
+    root.setAttribute("data-reduce-motion", motion ? "1" : "0");
+    root.setAttribute("data-reduce-blur", blur ? "1" : "0");
+    root.setAttribute("data-disable-blend", blend ? "1" : "0");
+    root.setAttribute("data-potato-mode", potato ? "1" : "0");
+    if (blend) {
+      setArtistDominantRgb(null);
+    }
+  });
+
+  const applyPotatoMode = async (next: boolean) => {
+    setPotatoMode(next);
+    localStorage.setItem("bitchord_perf_potato_mode", next ? "1" : "0");
+    if (next) {
+      // Aggressive frontend RAM/DOM cache trim
+      setLiveSuggestions({ queries: [], items: [] });
+      if (page() !== "search") {
+        setSearchResults([]);
+      }
+      if (page() !== "artist") {
+        setArtistData(null);
+      }
+      setQueue((q) => q.slice(0, 20));
+    }
+    try {
+      const res = await perfApplyMode(next, theme() !== "light");
+      setPerfTrimInfo(res);
+    } catch {
+      // non-fatal
+    }
+  };
 
   const loadHome = async () => {
     setHomeLoading(true);
@@ -588,7 +1478,7 @@ export function App() {
       shelves: [],
     });
 
-    if (fallbackAvatar) {
+    if (fallbackAvatar && !(disableBlend() || potatoMode())) {
       void extractDominantColor(fallbackAvatar, fetchArtworkDataUrl).then((rgb) => {
         if (rgb) setArtistDominantRgb(rgb);
       });
@@ -612,7 +1502,7 @@ export function App() {
           bannerUrl: resolvedBanner,
         });
         const sampleSrc = resolvedAvatar || resolvedBanner;
-        if (sampleSrc) {
+        if (sampleSrc && !(disableBlend() || potatoMode())) {
           void extractDominantColor(sampleSrc, fetchArtworkDataUrl).then((rgb) => {
             if (rgb) setArtistDominantRgb(rgb);
           });
@@ -631,7 +1521,7 @@ export function App() {
           topSongs: hits.filter((h) => Boolean(h.videoId)).slice(0, 9),
           shelves: [],
         });
-        if (thumb) {
+        if (thumb && !(disableBlend() || potatoMode())) {
           void extractDominantColor(thumb, fetchArtworkDataUrl).then((rgb) => {
             if (rgb) setArtistDominantRgb(rgb);
           });
@@ -735,6 +1625,83 @@ export function App() {
     localStorage.setItem("bitchord_playlists", JSON.stringify(next));
   };
 
+  let toastTimer: number | undefined;
+  const showActionToast = (msg: string) => {
+    setActionToast(msg);
+    if (toastTimer !== undefined) window.clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(() => setActionToast(""), 2400);
+  };
+
+  const openTrackMenu = (track: SearchTrackResult, e: MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const target = e.currentTarget as HTMLElement | null;
+    const rect = target?.getBoundingClientRect();
+    const isZeroCoords = e.clientX === 0 && e.clientY === 0;
+    const x = isZeroCoords && rect ? rect.right - 220 : e.clientX;
+    const y = isZeroCoords && rect ? rect.bottom + 6 : e.clientY;
+    setTrackContextMenu({ track, x, y });
+  };
+
+  const toggleLikeTrack = (track: SearchTrackResult) => {
+    if (!track.videoId) return;
+    const exists = likedTrackIds().includes(track.videoId);
+    const nextLiked = exists
+      ? likedTrackIds().filter((id) => id !== track.videoId)
+      : [track.videoId, ...likedTrackIds()];
+    setLikedTrackIds(nextLiked);
+    localStorage.setItem("bitchord_liked_tracks", JSON.stringify(nextLiked));
+    if (!exists && dislikedTrackIds().includes(track.videoId)) {
+      const nextDis = dislikedTrackIds().filter((id) => id !== track.videoId);
+      setDislikedTrackIds(nextDis);
+      localStorage.setItem("bitchord_disliked_tracks", JSON.stringify(nextDis));
+    }
+    showActionToast(exists ? "Removed from Likes" : "Liked song");
+  };
+
+  const toggleDislikeTrack = (track: SearchTrackResult) => {
+    if (!track.videoId) return;
+    const exists = dislikedTrackIds().includes(track.videoId);
+    const nextDis = exists
+      ? dislikedTrackIds().filter((id) => id !== track.videoId)
+      : [track.videoId, ...dislikedTrackIds()];
+    setDislikedTrackIds(nextDis);
+    localStorage.setItem("bitchord_disliked_tracks", JSON.stringify(nextDis));
+    if (!exists && likedTrackIds().includes(track.videoId)) {
+      const nextLiked = likedTrackIds().filter((id) => id !== track.videoId);
+      setLikedTrackIds(nextLiked);
+      localStorage.setItem("bitchord_liked_tracks", JSON.stringify(nextLiked));
+    }
+    showActionToast(exists ? "Removed dislike" : "Disliked song");
+    if (!exists && currentTrack()?.videoId === track.videoId && queue().length > 0) {
+      void playNextInQueue();
+    }
+  };
+
+  const shareTrackLink = async (track: SearchTrackResult) => {
+    const shareText =
+      track.videoId && !track.videoId.startsWith("local:")
+        ? `https://music.youtube.com/watch?v=${track.videoId}`
+        : `${track.title}${track.artist ? ` — ${track.artist}` : ""}`;
+    try {
+      await navigator.clipboard?.writeText(shareText);
+      showActionToast("Link copied to clipboard");
+    } catch {
+      showActionToast(shareText);
+    }
+  };
+
+  const playNextTrackInQueue = (track: SearchTrackResult) => {
+    setQueue((prev) => [track, ...prev.filter((q) => q.videoId !== track.videoId)]);
+    showActionToast(`"${track.title}" will play next`);
+  };
+
+  const startTrackRadio = async (track: SearchTrackResult) => {
+    setQueue([]);
+    showActionToast(`Starting radio for "${track.title}"`);
+    await playTrack(track);
+  };
+
   const importPlaylistByQuery = async (name: string, rawQuery: string) => {
     const cleaned = rawQuery.includes("spotify.com") ? name : rawQuery;
     try {
@@ -752,7 +1719,8 @@ export function App() {
       const res = await lyricsGet(
         track.title,
         track.artist,
-        durMs ?? parseDurationHintMs(track.duration)
+        durMs ?? parseDurationHintMs(track.duration),
+        lyricsProviders()
       );
       setLyrics(res);
     } catch {
@@ -764,7 +1732,7 @@ export function App() {
 
   const playTrack = async (
     track: SearchTrackResult,
-    options?: { skipPrevPush?: boolean; keepQueue?: boolean }
+    options?: { skipPrevPush?: boolean; keepQueue?: boolean; fromPartySync?: boolean; seekAfterStartMs?: number }
   ) => {
     // Handle Album / Mix / Playlist cards that carry browseId or playlistId instead of a direct videoId
     if (!track.videoId && (track.browseId || track.playlistId)) {
@@ -816,10 +1784,23 @@ export function App() {
     }
 
     try {
+      const durationMsHint = parseDurationHintMs(track.duration);
+      const durationSecHint = durationMsHint ? Math.round(durationMsHint / 1000) : null;
       const resolved = await ytResolveAndProxy(
         track.videoId,
         clientProfile(),
-        usePoToken()
+        usePoToken(),
+        {
+          title: track.title,
+          artist: track.artist,
+          durationSec: durationSecHint,
+          quality: audioQuality(),
+          jiosaavnEnabled: jiosaavnEnabled(),
+          addons: addonSources(),
+          spatialEnabled: dsp().spatialEnabled,
+          potatoMode: potatoMode(),
+          cacheLimitMb: songCacheLimitMb(),
+        }
       );
       setResolvedPlayback(resolved);
 
@@ -831,21 +1812,71 @@ export function App() {
       setCurrentTrack(finalTrack);
       retriedWebRemixForVideoId = null;
 
-      if (resolved.proxiedAudioUrl) {
+      if (resolved.cachedFilePath || resolved.proxiedAudioUrl) {
         const bestAudio = resolved.player.audioFormats[0];
         const durationHint = resolved.player.lengthSeconds
           ? Number(resolved.player.lengthSeconds) * 1000
           : parseDurationHintMs(track.duration);
-        const state = await audioPlayUrl(
-          resolved.proxiedAudioUrl,
-          finalTrack.title,
-          finalTrack.artist,
-          bestAudio?.loudnessDb ?? null,
-          Number.isFinite(durationHint) ? durationHint : null
-        );
+        const cf = crossfadeSecs();
+        if (cf > 0) {
+          void audioSetFadeGain(0.25);
+        } else {
+          void audioSetFadeGain(1.0);
+        }
+        const state = resolved.cachedFilePath
+          ? await audioPlayFile(
+              resolved.cachedFilePath,
+              finalTrack.title,
+              finalTrack.artist
+            )
+          : await audioPlayUrl(
+              resolved.proxiedAudioUrl!,
+              finalTrack.title,
+              finalTrack.artist,
+              bestAudio?.loudnessDb ?? null,
+              Number.isFinite(durationHint) ? durationHint : null
+            );
         manualStopLock = false;
         setAudioState(state);
-        if (state.lastError) setStatusError(state.lastError);
+        if (cf > 0 && !state.lastError) {
+          const steps = 12;
+          const totalFadeInMs = Math.min(cf, 3) * 1000;
+          for (let i = 1; i <= steps; i++) {
+            window.setTimeout(
+              () => void audioSetFadeGain(0.25 + (0.75 * i) / steps),
+              Math.round((totalFadeInMs * i) / steps)
+            );
+          }
+        }
+        if (state.lastError) {
+          setStatusError(state.lastError);
+        } else {
+          scrobbledTrackKey = null;
+          if (options?.seekAfterStartMs && options.seekAfterStartMs > 1500) {
+            await audioSeekMs(options.seekAfterStartMs);
+          }
+          const durMs =
+            state.durationMs ??
+            (Number.isFinite(durationHint) ? durationHint : null);
+          syncDiscordPresence(finalTrack, true, options?.seekAfterStartMs ?? 0, durMs);
+          dispatchTrackScrobble(finalTrack, true, durMs);
+          if (!options?.fromPartySync && partyView()?.active) {
+            void partyControl({
+              type: "control",
+              action: "setTrack",
+              track: {
+                videoId: finalTrack.videoId,
+                title: finalTrack.title,
+                artist: finalTrack.artist,
+                thumbnailUrl: finalTrack.thumbnailUrl ?? null,
+                durationMs: durMs ?? 0,
+                fromAutoplay: false,
+              },
+              positionMs: 0,
+              isPlaying: true,
+            }).catch(() => {});
+          }
+        }
       } else {
         manualStopLock = false;
         setStatusError(
@@ -894,13 +1925,237 @@ export function App() {
   const togglePlayPause = async () => {
     const st = audioState();
     if (st.isPlaying && !st.isPaused) {
-      setAudioState(await audioPause());
+      const next = await audioPause();
+      setAudioState(next);
+      syncDiscordPresence(currentTrack(), false);
+      if (partyView()?.active) {
+        void partyControl({ type: "control", action: "pause", positionMs: next.positionMs }).catch(() => {});
+      }
     } else if (st.isPlaying && st.isPaused) {
-      setAudioState(await audioResume());
+      const next = await audioResume();
+      setAudioState(next);
+      syncDiscordPresence(currentTrack(), true, next.positionMs, next.durationMs);
+      if (partyView()?.active) {
+        void partyControl({ type: "control", action: "play", positionMs: next.positionMs }).catch(() => {});
+      }
     } else if (currentTrack()) {
       await playTrack(currentTrack()!, { skipPrevPush: true, keepQueue: true });
     } else {
       await playTrack(STARTER_PICKS[0]);
+    }
+  };
+
+  const setSleepTimer = (mode: "off" | "track" | "timer", minutes = 0) => {
+    setSleepTimerMode(mode);
+    if (mode === "timer" && minutes > 0) {
+      setSleepEndAtMs(Date.now() + minutes * 60_000);
+      setSleepRemainingLabel(`${minutes}:00`);
+    } else if (mode === "track") {
+      setSleepEndAtMs(null);
+      setSleepRemainingLabel("End track");
+    } else {
+      setSleepEndAtMs(null);
+      setSleepRemainingLabel("");
+      void audioSetFadeGain(1.0);
+    }
+  };
+
+  const toggleOsdLyrics = async (nextOpen?: boolean) => {
+    const target = nextOpen ?? !osdLyricsOpen();
+    try {
+      const opened = await osdLyricsToggle(target);
+      setOsdLyricsOpen(opened);
+    } catch (e) {
+      setStatusError(String(e));
+    }
+  };
+
+  const pushCrossSnapshot = async (st?: AudioPipelineState) => {
+    const cs = crossStatus();
+    if (!cs?.running) return;
+    const audio = st ?? audioState();
+    const cur = currentTrack();
+    try {
+      await crossControlUpdateState({
+        title: cur?.title ?? audio.title ?? null,
+        artist: cur?.artist ?? audio.artist ?? null,
+        thumbnailUrl: cur?.thumbnailUrl ?? null,
+        videoId: cur?.videoId ?? null,
+        isPlaying: audio.isPlaying,
+        isPaused: audio.isPaused,
+        positionMs: audio.positionMs,
+        durationMs: activeDurationMs(),
+        volume: dsp().volume,
+        playbackSpeed: dsp().playbackSpeed ?? 1,
+        queue: queue().slice(0, 20).map((t) => ({
+          videoId: t.videoId,
+          title: t.title,
+          artist: t.artist,
+          duration: t.duration ?? null,
+          thumbnailUrl: t.thumbnailUrl ?? null,
+        })),
+      });
+    } catch {
+      // Ignore transient push errors
+    }
+  };
+
+  const handleCrossControlCommand = async (cmd: CrossControlCommand) => {
+    switch (cmd.action) {
+      case "toggle_play":
+        await togglePlayPause();
+        break;
+      case "play":
+        if (audioState().isPlaying && audioState().isPaused) {
+          setAudioState(await audioResume());
+        } else if (!audioState().isPlaying) {
+          await togglePlayPause();
+        }
+        break;
+      case "pause":
+        if (audioState().isPlaying && !audioState().isPaused) {
+          setAudioState(await audioPause());
+        }
+        break;
+      case "next":
+        await playNextInQueue();
+        break;
+      case "prev":
+        await playPrevTrack();
+        break;
+      case "seek_ms": {
+        const ms = Number(cmd.value);
+        if (Number.isFinite(ms)) {
+          setAudioState(await audioSeekMs(ms));
+        }
+        break;
+      }
+      case "set_volume": {
+        const vol = Number(cmd.value);
+        if (Number.isFinite(vol)) {
+          await applyDsp({ volume: Math.max(0, Math.min(1, vol)) });
+        }
+        break;
+      }
+      case "play_queue_index": {
+        const idx = Number(cmd.value);
+        const q = queue();
+        if (Number.isInteger(idx) && idx >= 0 && idx < q.length) {
+          const picked = q[idx];
+          const remaining = q.filter((_, i) => i !== idx);
+          setQueue(remaining);
+          await playTrack(picked, { keepQueue: remaining.length > 0 });
+        }
+        break;
+      }
+    }
+    void pushCrossSnapshot();
+  };
+
+  const installAvailableUpdate = async (info?: AppUpdateInfo | null) => {
+    const target = info ?? updateInfo();
+    if (!target?.downloadUrl || updateInstalling()) return;
+    setUpdateInstalling(true);
+    setUpdateError("");
+    setUpdateProgress({
+      stage: "downloading",
+      downloadedBytes: 0,
+      totalBytes: target.assetSizeBytes ?? 0,
+      percent: 0,
+      message: `Preparing download for v${target.latestVersion}...`,
+    });
+    try {
+      await appDownloadAndInstallUpdate(target.downloadUrl, target.assetName);
+    } catch (e) {
+      setUpdateError(String(e));
+      setUpdateInstalling(false);
+    }
+  };
+
+  const checkForUpdates = async (silentAuto = false) => {
+    if (updateChecking()) return;
+    setUpdateChecking(true);
+    if (!silentAuto) setUpdateError("");
+    try {
+      const info = await appCheckUpdate();
+      setUpdateInfo(info);
+      if (info.checkError && !silentAuto) {
+        setUpdateError(info.checkError);
+      }
+      if (info.updateAvailable) {
+        if (updateNotifEnabled()) {
+          setUpdateBannerDismissed(false);
+        }
+        if (autoInstallUpdates() && info.downloadUrl) {
+          void installAvailableUpdate(info);
+        }
+      }
+    } catch (e) {
+      if (!silentAuto) setUpdateError(String(e));
+    } finally {
+      setUpdateChecking(false);
+    }
+  };
+
+  let lastPartyAppliedSeq = -1;
+  let lastPartyTrackId = "";
+
+  const applyIncomingPartyUpdate = async (view: PartySessionView) => {
+    setPartyView(view);
+    if (!view.active || !view.party) {
+      lastPartyAppliedSeq = -1;
+      lastPartyTrackId = "";
+      return;
+    }
+    const pb = view.party.playback;
+    if (view.party.queue?.items?.length) {
+      const idx = view.party.queue.index >= 0 ? view.party.queue.index : 0;
+      const upcoming = view.party.queue.items.slice(idx + 1).map((t) => ({
+        videoId: t.videoId,
+        title: t.title,
+        artist: t.artist,
+        duration: t.durationMs > 0 ? formatMs(t.durationMs) : null,
+        thumbnailUrl: t.thumbnailUrl ?? null,
+      }));
+      setQueue(upcoming);
+    }
+
+    if (pb.seq <= lastPartyAppliedSeq) {
+      return;
+    }
+    lastPartyAppliedSeq = pb.seq;
+
+    if (pb.track && pb.track.videoId) {
+      const targetPos = Math.max(0, view.computedPositionMs);
+      if (pb.track.videoId !== currentTrack()?.videoId && pb.track.videoId !== lastPartyTrackId) {
+        lastPartyTrackId = pb.track.videoId;
+        await playTrack(
+          {
+            videoId: pb.track.videoId,
+            title: pb.track.title,
+            artist: pb.track.artist,
+            duration: pb.track.durationMs > 0 ? formatMs(pb.track.durationMs) : null,
+            thumbnailUrl: pb.track.thumbnailUrl ?? null,
+          },
+          { keepQueue: true, fromPartySync: true, seekAfterStartMs: targetPos }
+        );
+        if (!pb.isPlaying) {
+          setAudioState(await audioPause());
+        }
+        return;
+      }
+
+      const st = audioState();
+      if (st.isPlaying) {
+        if (pb.isPlaying && st.isPaused) {
+          setAudioState(await audioResume());
+        } else if (!pb.isPlaying && !st.isPaused) {
+          setAudioState(await audioPause());
+        }
+        if (Math.abs((st.positionMs ?? 0) - targetPos) > 1600) {
+          setAudioState(await audioSeekMs(targetPos));
+        }
+      }
     }
   };
 
@@ -985,6 +2240,56 @@ export function App() {
       setYtSignedIn(ytSt.signedIn);
       setYtAccountName(ytSt.accountName ?? null);
       setYtAccountAvatar(ytSt.avatarUrl ?? null);
+
+      let sp = await spotifySessionStatus();
+      const savedSpDc = localStorage.getItem("bitchord_spotify_spdc");
+      if (sp.connected) {
+        setSpotifyConnected(true);
+        spotifyGetPlaylists().then(setSpotifyPlaylists).catch(() => {});
+      } else if (savedSpDc) {
+        const spRes = await spotifySetCookie(savedSpDc);
+        setSpotifyConnected(spRes.connected);
+        if (spRes.connected) {
+          spotifyGetPlaylists().then(setSpotifyPlaylists).catch(() => {});
+        }
+      } else {
+        setSpotifyConnected(false);
+      }
+      if (discordEnabled()) {
+        const dr = await discordProbeIpc();
+        setDiscordStatus(dr);
+      }
+      if (potatoMode()) {
+        const res = await perfApplyMode(true, theme() !== "light");
+        setPerfTrimInfo(res);
+      }
+      const [hostSt, pSt] = await Promise.all([partyHostStatus(), partyStatus()]);
+      setLocalHostStatus(hostSt);
+      if (pSt.active) {
+        setPartyView(pSt);
+      }
+
+      let activeDlDir = downloadsDir().trim();
+      if (!activeDlDir) {
+        activeDlDir = await downloadsDefaultDir();
+        setDownloadsDir(activeDlDir);
+        setDownloadsDirDraft(activeDlDir);
+        localStorage.setItem("bitchord_downloads_dir", activeDlDir);
+      }
+      await refreshDownloadsList(activeDlDir);
+      await refreshSongCacheStats();
+      osSetTrayBehavior(minimizeToTray()).catch(() => {});
+      osSetMediaKeys(mediaKeysEnabled()).catch(() => {});
+      if (crossAutoStart()) {
+        const p = Number(crossPortInput()) || 9753;
+        crossControlStart(p).then(setCrossStatus).catch(() => {});
+      } else {
+        crossControlStatus().then(setCrossStatus).catch(() => {});
+      }
+
+      window.setTimeout(() => {
+        void checkForUpdates(true);
+      }, 2500);
     } catch (e) {
       setStatusError(String(e));
     }
@@ -994,9 +2299,19 @@ export function App() {
     void loadSearchBrowse(ytSignedIn());
 
     let lastStatFlushAt = Date.now();
+    let lastTickAt = Date.now();
     let pendingSecs = 0;
+    let lastCrossPushAt = 0;
+    let lastOsdKey = "";
+    let pollTimeoutId: number | undefined;
+    let disposed = false;
 
-    const timer = window.setInterval(async () => {
+    const tick = async () => {
+      if (disposed) return;
+      const nowTick = Date.now();
+      const elapsedSec = Math.min(2, Math.max(0.1, (nowTick - lastTickAt) / 1000));
+      lastTickAt = nowTick;
+
       try {
         const next = await audioGetState();
         const isActivelyPlaying = next.isPlaying && !next.isPaused;
@@ -1006,7 +2321,7 @@ export function App() {
         setAudioState(next);
 
         if (isActivelyPlaying && !next.isBuffering) {
-          pendingSecs += 0.28;
+          pendingSecs += elapsedSec;
           const now = Date.now();
           if (now - lastStatFlushAt >= 3000 && pendingSecs >= 1) {
             const delta = Math.floor(pendingSecs);
@@ -1040,6 +2355,15 @@ export function App() {
             setListenStats(flushed);
             localStorage.setItem("bitchord_listen_stats", JSON.stringify(flushed));
           }
+
+          const active = currentTrack();
+          if (active && next.durationMs && next.durationMs >= 30_000) {
+            const thresholdMs = Math.min(Math.max(next.durationMs * 0.5, 30_000), 180_000);
+            if (next.positionMs >= thresholdMs && scrobbledTrackKey !== active.videoId) {
+              scrobbledTrackKey = active.videoId;
+              dispatchTrackScrobble(active, false, next.durationMs);
+            }
+          }
         }
 
         if (next.lastError) {
@@ -1057,10 +2381,21 @@ export function App() {
             retriedWebRemixForVideoId = active.videoId;
             try {
               setResolvingTrack(true);
+              const durHintMs = parseDurationHintMs(active.duration);
               const fallbackRes = await ytResolveAndProxy(
                 active.videoId,
                 "web_remix",
-                true
+                true,
+                {
+                  title: active.title,
+                  artist: active.artist,
+                  durationSec: durHintMs ? Math.round(durHintMs / 1000) : null,
+                  quality: audioQuality(),
+                  jiosaavnEnabled: false,
+                  addons: [],
+                  spatialEnabled: dsp().spatialEnabled,
+                  potatoMode: potatoMode(),
+                }
               );
               setResolvedPlayback(fallbackRes);
               if (fallbackRes.proxiedAudioUrl) {
@@ -1083,25 +2418,97 @@ export function App() {
           }
         }
 
+        // Smooth Crossfade fade-out approaching EOF + Sleep Timer countdown + Cross Control / OSD sync
+        const stMode = sleepTimerMode();
+        if (stMode === "timer" && sleepEndAtMs()) {
+          const remMs = sleepEndAtMs()! - Date.now();
+          if (remMs <= 0) {
+            setSleepTimer("off");
+            if (isActivelyPlaying) {
+              setAudioState(await audioPause());
+              syncDiscordPresence(currentTrack(), false);
+            }
+            void audioSetFadeGain(1.0);
+          } else {
+            const totalSec = Math.ceil(remMs / 1000);
+            const m = Math.floor(totalSec / 60);
+            const s = totalSec % 60;
+            setSleepRemainingLabel(`${m}:${String(s).padStart(2, "0")}`);
+            if (remMs <= 5000 && isActivelyPlaying) {
+              void audioSetFadeGain(Math.max(0.05, remMs / 5000));
+            }
+          }
+        } else if (crossfadeSecs() > 0 && isActivelyPlaying && !next.isBuffering && queue().length > 0) {
+          const totalDur = next.durationMs ?? activeDurationMs();
+          if (totalDur > 0) {
+            const remMs = totalDur - next.positionMs;
+            const cfMs = crossfadeSecs() * 1000;
+            if (remMs > 0 && remMs <= cfMs) {
+              void audioSetFadeGain(Math.max(0.15, Math.min(1, remMs / cfMs)));
+            }
+          }
+        }
+
+        if (crossStatus()?.running && Date.now() - lastCrossPushAt >= 850) {
+          lastCrossPushAt = Date.now();
+          void pushCrossSnapshot(next);
+        }
+
+        if (osdLyricsOpen()) {
+          const cur = currentTrack();
+          const lines = lyrics()?.lines ?? [];
+          let activeIdx = -1;
+          for (let i = 0; i < lines.length; i++) {
+            if (lines[i].timeMs <= next.positionMs + 200) activeIdx = i;
+            else break;
+          }
+          const curLine =
+            activeIdx >= 0
+              ? lines[activeIdx]?.text || "♪"
+              : lines.length > 0
+              ? "…"
+              : lyrics()?.plainLyrics?.split("\n")[0] || "Instrumental / No synced lyrics";
+          const nextLine = activeIdx >= 0 && activeIdx + 1 < lines.length ? lines[activeIdx + 1]?.text || "" : "";
+          const osdKey = `${cur?.videoId ?? ""}|${activeIdx}|${isActivelyPlaying}|${curLine}`;
+          if (osdKey !== lastOsdKey) {
+            lastOsdKey = osdKey;
+            void osdLyricsUpdate({
+              title: cur?.title || next.title || "FungChord",
+              artist: cur?.artist || next.artist || "",
+              line: curLine,
+              nextLine,
+              isPlaying: isActivelyPlaying,
+            });
+          }
+        }
+
         if (
           finishedCleanly &&
           !next.lastError &&
           !manualStopLock &&
-          !advancingAuto &&
-          autoAdvanceEnabled() &&
-          queue().length > 0
+          !advancingAuto
         ) {
-          advancingAuto = true;
-          try {
-            await playNextInQueue();
-          } finally {
-            advancingAuto = false;
+          if (sleepTimerMode() === "track") {
+            setSleepTimer("off");
+          } else if (autoAdvanceEnabled() && queue().length > 0) {
+            advancingAuto = true;
+            try {
+              await playNextInQueue();
+            } finally {
+              advancingAuto = false;
+            }
           }
         }
       } catch {
         // Ignore transient poll glitches while audio worker switches
+      } finally {
+        if (!disposed) {
+          pollTimeoutId = window.setTimeout(() => void tick(), potatoMode() ? 950 : 280);
+        }
       }
-    }, 280);
+    };
+
+    pollTimeoutId = window.setTimeout(() => void tick(), potatoMode() ? 950 : 280);
 
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -1164,10 +2571,56 @@ export function App() {
     };
 
     window.addEventListener("keydown", onKeyDown);
+    const unlistenPartyPromise = listen<PartySessionView>("party://update", (ev) => {
+      void applyIncomingPartyUpdate(ev.payload);
+    });
+    const unlistenMediaKeyPromise = listen<string>("os://media-key", (ev) => {
+      const act = ev.payload;
+      if (act === "play_pause") void togglePlayPause();
+      else if (act === "next") void playNextInQueue();
+      else if (act === "prev") void playPrevTrack();
+      else if (act === "stop") {
+        manualStopLock = true;
+        void audioStop().then(setAudioState);
+      }
+    });
+    const unlistenCrossPromise = listen<CrossControlCommand>("cross://command", (ev) => {
+      if (ev.payload) void handleCrossControlCommand(ev.payload);
+    });
+    const unlistenUpdaterPromise = listen<UpdateProgressEvent>("updater://progress", (ev) => {
+      if (ev.payload) setUpdateProgress(ev.payload);
+    });
+    const unlistenAuthPromise = listen<string>("auth://updated", async (ev) => {
+      try {
+        const [ytSt, sp] = await Promise.all([ytSessionStatus(), spotifySessionStatus()]);
+        setYtSignedIn(ytSt.signedIn);
+        setYtAccountName(ytSt.accountName ?? null);
+        setYtAccountAvatar(ytSt.avatarUrl ?? null);
+        if (ytSt.signedIn && (ev.payload === "youtube" || ev.payload === "startup")) {
+          setYtSigninAwaiting(false);
+          void loadHome();
+          void loadSearchBrowse(true);
+        }
+        setSpotifyConnected(sp.connected);
+        if (sp.connected) {
+          setSpotifySigninAwaiting(false);
+          spotifyGetPlaylists().then(setSpotifyPlaylists).catch(() => {});
+        }
+      } catch {
+        // Ignore transient startup auth sync error
+      }
+    });
+
     onCleanup(() => {
-      window.clearInterval(timer);
+      disposed = true;
+      if (pollTimeoutId !== undefined) window.clearTimeout(pollTimeoutId);
       if (suggestionTimer !== undefined) window.clearTimeout(suggestionTimer);
       window.removeEventListener("keydown", onKeyDown);
+      void unlistenPartyPromise.then((unlisten) => unlisten());
+      void unlistenMediaKeyPromise.then((unlisten) => unlisten());
+      void unlistenCrossPromise.then((unlisten) => unlisten());
+      void unlistenUpdaterPromise.then((unlisten) => unlisten());
+      void unlistenAuthPromise.then((unlisten) => unlisten());
     });
   });
 
@@ -1223,6 +2676,7 @@ export function App() {
                   <div
                     classList={{ "matrix-song-row": true, active: isCurrent() }}
                     onClick={() => void playTrack(item)}
+                    onContextMenu={(e) => openTrackMenu(item, e)}
                   >
                     <TrackArt
                       class="row-thumb"
@@ -1238,11 +2692,8 @@ export function App() {
                     <button
                       type="button"
                       class="matrix-more-btn"
-                      title="Add to Queue"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        addToQueue(item);
-                      }}
+                      title="Track Options"
+                      onClick={(e) => openTrackMenu(item, e)}
                     >
                       ···
                     </button>
@@ -1281,6 +2732,7 @@ export function App() {
                     playing: isCurrent(),
                   }}
                   onClick={() => void playTrack(item)}
+                  onContextMenu={(e) => openTrackMenu(item, e)}
                 >
                   <div classList={{ "track-card-art-wrap": true, wide: isWideVideo }}>
                     <TrackArt
@@ -1292,13 +2744,10 @@ export function App() {
                     <button
                       type="button"
                       class="card-queue-btn"
-                      title="Add to Queue"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        addToQueue(item);
-                      }}
+                      title="Track Options"
+                      onClick={(e) => openTrackMenu(item, e)}
                     >
-                      <PlusIcon size={13} />
+                      <MoreDotsIcon size={14} />
                     </button>
                     <div class="card-play-overlay">
                       <PlayIcon size={16} />
@@ -1453,7 +2902,7 @@ export function App() {
             </button>
             <Show when={playlistsOpen()}>
               <Show
-                when={playlists().length > 0}
+                when={playlists().length > 0 || spotifyPlaylists().length > 0}
                 fallback={<p class="playlists-empty">Your playlists will appear here</p>}
               >
                 <div class="sidebar-playlists-list">
@@ -1464,9 +2913,13 @@ export function App() {
                         classList={{
                           "nav-item": true,
                           compact: true,
-                          active: page() === "library" && selectedPlaylistId() === pl.id,
+                          active:
+                            page() === "library" &&
+                            !selectedSpotifyPlaylist() &&
+                            selectedPlaylistId() === pl.id,
                         }}
                         onClick={() => {
+                          setSelectedSpotifyPlaylist(null);
                           setSelectedPlaylistId(pl.id);
                           setLibraryTab("playlists");
                           navigate("library");
@@ -1474,6 +2927,25 @@ export function App() {
                       >
                         <span class="nav-text">{pl.name}</span>
                         <span class="sidebar-pl-count">{pl.tracks.length}</span>
+                      </button>
+                    )}
+                  </For>
+                  <For each={spotifyPlaylists()}>
+                    {(sp) => (
+                      <button
+                        type="button"
+                        classList={{
+                          "nav-item": true,
+                          compact: true,
+                          active:
+                            page() === "library" &&
+                            selectedSpotifyPlaylist()?.id === sp.id,
+                        }}
+                        title={`${sp.name}${sp.owner ? ` · ${sp.owner}` : ""} (Spotify)`}
+                        onClick={() => void openSpotifyPlaylist(sp)}
+                      >
+                        <SpotifyIcon size={13} />
+                        <span class="nav-text">{sp.name}</span>
                       </button>
                     )}
                   </For>
@@ -1767,6 +3239,7 @@ export function App() {
                                 <div
                                   classList={{ "matrix-song-row": true, active: isCurrent() }}
                                   onClick={() => void playTrack(item)}
+                                  onContextMenu={(e) => openTrackMenu(item, e)}
                                 >
                                   <TrackArt
                                     class="row-thumb"
@@ -1782,11 +3255,8 @@ export function App() {
                                   <button
                                     type="button"
                                     class="matrix-more-btn"
-                                    title="Add to Queue"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      addToQueue(item);
-                                    }}
+                                    title="Track Options"
+                                    onClick={(e) => openTrackMenu(item, e)}
                                   >
                                     ···
                                   </button>
@@ -2044,6 +3514,7 @@ export function App() {
                                         currentTrack()?.videoId === song.videoId,
                                     }}
                                     onClick={() => void openSearchItem(song)}
+                                    onContextMenu={(e) => openTrackMenu(song, e)}
                                   >
                                     <TrackArt
                                       class="row-thumb"
@@ -2061,11 +3532,8 @@ export function App() {
                                     <button
                                       type="button"
                                       class="matrix-more-btn"
-                                      title="Add to Queue"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        addToQueue(song);
-                                      }}
+                                      title="Track Options"
+                                      onClick={(e) => openTrackMenu(song, e)}
                                     >
                                       ···
                                     </button>
@@ -2418,7 +3886,11 @@ export function App() {
                           <div class="track-list" style={{ "margin-top": "10px" }}>
                             <For each={selectedPl()!.tracks}>
                               {(track) => (
-                                <div class="track-row" onClick={() => void playTrack(track)}>
+                                <div
+                                  class="track-row"
+                                  onClick={() => void playTrack(track)}
+                                  onContextMenu={(e) => openTrackMenu(track, e)}
+                                >
                                   <TrackArt
                                     class="row-thumb"
                                     url={track.thumbnailUrl}
@@ -2431,6 +3903,14 @@ export function App() {
                                     <div class="row-sub">{track.artist}</div>
                                   </div>
                                   <span class="row-duration">{track.duration ?? ""}</span>
+                                  <button
+                                    type="button"
+                                    class="row-icon-btn"
+                                    title="Track Options"
+                                    onClick={(e) => openTrackMenu(track, e)}
+                                  >
+                                    <MoreDotsIcon size={14} />
+                                  </button>
                                 </div>
                               )}
                             </For>
@@ -2439,8 +3919,83 @@ export function App() {
                       </div>
                     </Show>
 
+                    {/* Selected Spotify Playlist Detail */}
+                    <Show when={libraryTab() === "playlists" && selectedSpotifyPlaylist()}>
+                      {(spPl) => (
+                        <div class="astra-card">
+                          <div class="shelf-header">
+                            <div style={{ display: "flex", "align-items": "center", gap: "12px" }}>
+                              <SpotifyIcon size={24} />
+                              <div>
+                                <h3 style={{ margin: 0 }}>{spPl().name}</h3>
+                                <p class="secondary" style={{ margin: "2px 0 0", "font-size": "12.5px" }}>
+                                  {spotifyPlaylistLoading()
+                                    ? "Loading Spotify tracks..."
+                                    : `${selectedSpotifyTracks().length} tracks · Spotify Library`}
+                                </p>
+                              </div>
+                            </div>
+                            <div class="chip-row">
+                              <button
+                                type="button"
+                                class="pill-btn primary"
+                                disabled={selectedSpotifyTracks().length === 0 || resolvingTrack()}
+                                onClick={() => {
+                                  const first = selectedSpotifyTracks()[0];
+                                  if (first) void playSpotifyTrack(first);
+                                }}
+                              >
+                                Play First
+                              </button>
+                              <button
+                                type="button"
+                                class="pill-btn"
+                                onClick={() => setSelectedSpotifyPlaylist(null)}
+                              >
+                                Back
+                              </button>
+                            </div>
+                          </div>
+
+                          <Show when={spotifyPlaylistLoading()}>
+                            <p class="secondary" style={{ "margin-top": "10px" }}>
+                              Fetching tracks from Spotify...
+                            </p>
+                          </Show>
+
+                          <Show when={!spotifyPlaylistLoading() && selectedSpotifyTracks().length > 0}>
+                            <div class="track-list" style={{ "margin-top": "10px" }}>
+                              <For each={selectedSpotifyTracks()}>
+                                {(track) => (
+                                  <div class="track-row" onClick={() => void playSpotifyTrack(track)}>
+                                    <TrackArt
+                                      class="row-thumb"
+                                      url={track.imageUrl}
+                                      videoId={track.id}
+                                      title={track.title}
+                                      size={120}
+                                    />
+                                    <div class="row-text">
+                                      <div class="row-title">{track.title}</div>
+                                      <div class="row-sub">
+                                        {track.artist}
+                                        {track.album ? ` · ${track.album}` : ""}
+                                      </div>
+                                    </div>
+                                    <span class="row-duration">
+                                      {track.durationMs > 0 ? formatMs(track.durationMs) : ""}
+                                    </span>
+                                  </div>
+                                )}
+                              </For>
+                            </div>
+                          </Show>
+                        </div>
+                      )}
+                    </Show>
+
                     {/* Playlists Tab Grid */}
-                    <Show when={libraryTab() === "playlists" && !selectedPl()}>
+                    <Show when={libraryTab() === "playlists" && !selectedPl() && !selectedSpotifyPlaylist()}>
                       <div class="library-cards-grid">
                         <div
                           class="library-square-card"
@@ -2470,7 +4025,10 @@ export function App() {
                           {(pl) => (
                             <div
                               class="library-square-card"
-                              onClick={() => setSelectedPlaylistId(pl.id)}
+                              onClick={() => {
+                                setSelectedSpotifyPlaylist(null);
+                                setSelectedPlaylistId(pl.id);
+                              }}
                             >
                               <div class="library-action-box has-art">
                                 <TrackArt
@@ -2487,6 +4045,28 @@ export function App() {
                             </div>
                           )}
                         </For>
+
+                        <For each={spotifyPlaylists()}>
+                          {(sp) => (
+                            <div
+                              class="library-square-card"
+                              onClick={() => void openSpotifyPlaylist(sp)}
+                            >
+                              <div class="library-action-box has-art">
+                                <TrackArt
+                                  url={sp.imageUrl}
+                                  videoId={sp.id}
+                                  title={sp.name}
+                                  size={360}
+                                />
+                              </div>
+                              <div class="track-card-title">{sp.name}</div>
+                              <div class="track-card-sub">
+                                {sp.owner ? `Spotify · ${sp.owner}` : "Spotify Library"}
+                              </div>
+                            </div>
+                          )}
+                        </For>
                       </div>
                     </Show>
 
@@ -2498,6 +4078,7 @@ export function App() {
                             <div
                               class="library-square-card"
                               onClick={() => void playTrack(track)}
+                              onContextMenu={(e) => openTrackMenu(track, e)}
                             >
                               <div class="library-action-box has-art">
                                 <TrackArt
@@ -2621,18 +4202,103 @@ export function App() {
             {/* DOWNLOADS VIEW */}
             <Show when={page() === "downloads"}>
               <div class="astra-card">
-                <h3>Downloads</h3>
-                <p class="secondary">
-                  Offline tracks &amp; cached audio streams will appear here. You can also play FLAC/WAV/MP3 directly from Local Music.
+                <div class="shelf-header" style={{ "margin-bottom": "8px" }}>
+                  <h3>Downloads</h3>
+                  <div class="chip-row">
+                    <Show when={currentTrack() && currentTrack()!.videoId && !currentTrack()!.videoId.startsWith("local:")}>
+                      <button
+                        type="button"
+                        class="pill-btn primary"
+                        disabled={downloadingVideoId() !== null}
+                        onClick={() => void handleDownloadTrack(currentTrack()!)}
+                      >
+                        {downloadingVideoId() ? "Downloading..." : `Download "${currentTrack()!.title}"`}
+                      </button>
+                    </Show>
+                    <button
+                      type="button"
+                      class="pill-btn"
+                      onClick={() => void handleOpenDownloadsExplorer()}
+                    >
+                      Open in File Explorer
+                    </button>
+                    <button
+                      type="button"
+                      class="pill-btn"
+                      onClick={() => {
+                        setSettingsSection("Downloads");
+                        navigate("settings");
+                      }}
+                    >
+                      Configure Folder
+                    </button>
+                  </div>
+                </div>
+                <p class="secondary" style={{ "font-size": "12.5px" }}>
+                  Folder: <strong>{downloadsDir() || "Loading..."}</strong>
                 </p>
-                <button
-                  type="button"
-                  class="pill-btn"
-                  style={{ "margin-top": "10px" }}
-                  onClick={() => navigate("local")}
+                <Show when={downloadsMsg()}>
+                  <div class="addon-test-status" style={{ "margin-top": "10px" }}>
+                    {downloadsMsg()}
+                  </div>
+                </Show>
+              </div>
+
+              <div class="astra-card" style={{ "margin-top": "16px" }}>
+                <div class="shelf-header">
+                  <h3>Saved Music ({downloadedFiles().length})</h3>
+                  <button
+                    type="button"
+                    class="pill-btn"
+                    onClick={() => void refreshDownloadsList()}
+                  >
+                    Refresh
+                  </button>
+                </div>
+                <Show
+                  when={downloadedFiles().length > 0}
+                  fallback={
+                    <p class="secondary">
+                      No downloaded audio files found in this folder yet. Play a song and click the Download button on the player bar to save it offline.
+                    </p>
+                  }
                 >
-                  Open Local Music
-                </button>
+                  <div class="settings-group-card" style={{ "margin-top": "10px" }}>
+                    <For each={downloadedFiles()}>
+                      {(file) => (
+                        <div class="settings-row" onClick={() => void playDownloadedTrack(file)}>
+                          <span class="settings-row-icon"><DownloadIcon size={16} /></span>
+                          <div class="settings-row-text">
+                            <div class="settings-row-title">{file.fileName}</div>
+                            <div class="settings-row-sub">
+                              {file.ext.toUpperCase()} · {(file.sizeBytes / (1024 * 1024)).toFixed(2)} MB
+                            </div>
+                          </div>
+                          <div class="chip-row" onClick={(e) => e.stopPropagation()}>
+                            <button
+                              type="button"
+                              class="pill-btn"
+                              onClick={() => void handleOpenDownloadsExplorer(file.filePath, true)}
+                            >
+                              Show in Explorer
+                            </button>
+                            <button
+                              type="button"
+                              class="source-icon-btn danger"
+                              title="Delete file"
+                              onClick={async () => {
+                                await downloadsDeleteFile(file.filePath);
+                                await refreshDownloadsList();
+                              }}
+                            >
+                              <TrashIcon size={14} />
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </For>
+                  </div>
+                </Show>
               </div>
             </Show>
 
@@ -3022,13 +4688,10 @@ export function App() {
                                           <button
                                             type="button"
                                             class="row-icon-btn"
-                                            title="Add to Queue"
-                                            onClick={(e) => {
-                                              e.stopPropagation();
-                                              addToQueue(p.topResult!);
-                                            }}
+                                            title="Track Options"
+                                            onClick={(e) => openTrackMenu(p.topResult!, e)}
                                           >
-                                            <PlusIcon size={14} />
+                                            <MoreDotsIcon size={14} />
                                           </button>
                                         </Show>
                                         <button
@@ -3057,6 +4720,7 @@ export function App() {
                                                 currentTrack()?.videoId === track.videoId,
                                             }}
                                             onClick={() => void openSearchItem(track)}
+                                            onContextMenu={(e) => openTrackMenu(track, e)}
                                           >
                                             <TrackArt
                                               class="row-thumb"
@@ -3073,13 +4737,10 @@ export function App() {
                                             <button
                                               type="button"
                                               class="row-icon-btn"
-                                              title="Add to Queue"
-                                              onClick={(e) => {
-                                                e.stopPropagation();
-                                                addToQueue(track);
-                                              }}
+                                              title="Track Options"
+                                              onClick={(e) => openTrackMenu(track, e)}
                                             >
-                                              <PlusIcon size={14} />
+                                              <MoreDotsIcon size={14} />
                                             </button>
                                           </div>
                                         )}
@@ -3330,6 +4991,7 @@ export function App() {
                                       currentTrack()?.videoId === track.videoId,
                                   }}
                                   onClick={() => void openSearchItem(track)}
+                                  onContextMenu={(e) => openTrackMenu(track, e)}
                                 >
                                   <TrackArt
                                     class="row-thumb"
@@ -3352,13 +5014,10 @@ export function App() {
                                     <button
                                       type="button"
                                       class="row-icon-btn"
-                                      title="Add to Queue"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        addToQueue(track);
-                                      }}
+                                      title="Track Options"
+                                      onClick={(e) => openTrackMenu(track, e)}
                                     >
-                                      <PlusIcon size={14} />
+                                      <MoreDotsIcon size={14} />
                                     </button>
                                   </Show>
                                 </div>
@@ -3465,6 +5124,7 @@ export function App() {
                             active: currentTrack()?.videoId === track.videoId,
                           }}
                           onClick={() => void playTrack(track)}
+                          onContextMenu={(e) => openTrackMenu(track, e)}
                         >
                           <TrackArt
                             class="row-thumb"
@@ -3478,6 +5138,14 @@ export function App() {
                             <div class="row-sub">{track.artist}</div>
                           </div>
                           <span class="row-duration">{track.duration ?? ""}</span>
+                          <button
+                            type="button"
+                            class="row-icon-btn"
+                            title="Track Options"
+                            onClick={(e) => openTrackMenu(track, e)}
+                          >
+                            <MoreDotsIcon size={14} />
+                          </button>
                         </div>
                       )}
                     </For>
@@ -3747,6 +5415,43 @@ export function App() {
                   a.download = `fungchord-backup-${new Date().toISOString().slice(0, 10)}.json`;
                   a.click();
                   URL.revokeObjectURL(url);
+                  setBackupStatusMsg("Backup exported as JSON.");
+                };
+
+                const importBackupJson = async (file: File) => {
+                  try {
+                    const text = await file.text();
+                    const parsed = JSON.parse(text) as {
+                      playlists?: LocalPlaylist[];
+                      history?: SearchTrackResult[];
+                      listenStats?: ListenStats;
+                      subscribedArtists?: SubscribedArtist[];
+                    };
+                    let restoredCount = 0;
+                    if (Array.isArray(parsed.playlists)) {
+                      setPlaylists(parsed.playlists);
+                      restoredCount += parsed.playlists.length;
+                    }
+                    if (Array.isArray(parsed.history)) {
+                      setHistoryTracks(parsed.history);
+                      restoredCount += parsed.history.length;
+                    }
+                    if (parsed.listenStats && typeof parsed.listenStats === "object") {
+                      setListenStats(parsed.listenStats);
+                      localStorage.setItem("bitchord_listen_stats", JSON.stringify(parsed.listenStats));
+                    }
+                    if (Array.isArray(parsed.subscribedArtists)) {
+                      setSubscribedArtists(parsed.subscribedArtists);
+                    }
+                    setBackupStatusMsg(
+                      `Restored backup (${parsed.playlists?.length ?? 0} playlists, ${parsed.history?.length ?? 0} history tracks, ${parsed.subscribedArtists?.length ?? 0} artists).`
+                    );
+                    if (restoredCount === 0 && !parsed.listenStats) {
+                      setBackupStatusMsg("Backup loaded, no library items found in JSON.");
+                    }
+                  } catch (e) {
+                    setBackupStatusMsg(`Failed to import backup: ${String(e)}`);
+                  }
                 };
 
                 return (
@@ -3760,9 +5465,33 @@ export function App() {
                           <button
                             type="button"
                             class="pill-btn"
-                            onClick={() => setSettingsSection(null)}
+                            onClick={() => {
+                              const parentSections = [
+                                "YouTube Music Account",
+                                "Spotify",
+                                "Discord",
+                                "ListenBrainz",
+                                "Custom server",
+                                "Last.fm",
+                              ];
+                              setSettingsSection(
+                                parentSections.includes(sec() || "")
+                                  ? "Account & integrations"
+                                  : null
+                              );
+                            }}
                           >
-                            <ChevronLeftIcon size={14} /> Settings
+                            <ChevronLeftIcon size={14} />{" "}
+                            {[
+                              "YouTube Music Account",
+                              "Spotify",
+                              "Discord",
+                              "ListenBrainz",
+                              "Custom server",
+                              "Last.fm",
+                            ].includes(sec() || "")
+                              ? "Account & integrations"
+                              : "Settings"}
                           </button>
                           <h2 class="settings-heading">{sec()}</h2>
                         </div>
@@ -3830,6 +5559,11 @@ export function App() {
                                   Share a code and play the same music, in time
                                 </div>
                               </div>
+                              <Show when={partyView()?.active && partyView()?.code}>
+                                <span class="settings-row-value">
+                                  Party {partyView()!.code}
+                                </span>
+                              </Show>
                               <ChevronRightIcon size={15} class="settings-chevron" />
                             </button>
                           </Show>
@@ -3906,25 +5640,21 @@ export function App() {
                             </div>
                           </Show>
 
-                          <Show when={matches("Audio quality Lossless WASAPI EQ")}>
+                          <Show when={matches("Audio quality Lossless High Medium Low")}>
                             <button
                               type="button"
                               class="settings-row"
-                              onClick={() => navigate("audio")}
+                              onClick={() => setSettingsSection("Audio quality")}
                             >
                               <span class="settings-row-icon"><SlidersIcon size={17} /></span>
                               <div class="settings-row-text">
                                 <div class="settings-row-title">Audio quality</div>
                                 <div class="settings-row-sub">
-                                  WASAPI output, 10-band Parametric EQ &amp; Bit-Perfect DSP
+                                  Streaming quality, JioSaavn &amp; lossless addon routing
                                 </div>
                               </div>
                               <span class="settings-row-value">
-                                {dsp().bitPerfect
-                                  ? "Bit-Perfect"
-                                  : outputMode() === "wasapi_exclusive"
-                                    ? "Exclusive"
-                                    : "Lossless"}
+                                {audioQualityLabel(audioQuality())}
                               </span>
                               <ChevronRightIcon size={15} class="settings-chevron" />
                             </button>
@@ -3961,15 +5691,22 @@ export function App() {
 
                       {/* Group 3: System & Preferences List */}
                       <div class="settings-group-card">
-                        <Show when={matches("Downloads")}>
+                        <Show when={matches("Downloads Folder Explorer Offline")}>
                           <button
                             type="button"
                             class="settings-row"
-                            onClick={() => navigate("downloads")}
+                            onClick={() => {
+                              setDownloadsDirDraft(downloadsDir());
+                              setSettingsSection("Downloads");
+                              void refreshDownloadsList();
+                            }}
                           >
                             <span class="settings-row-icon"><DownloadIcon size={17} /></span>
                             <div class="settings-row-text">
                               <div class="settings-row-title">Downloads</div>
+                              <div class="settings-row-sub">
+                                {downloadsDir() || "Configure save folder & Explorer shortcut"}
+                              </div>
                             </div>
                             <ChevronRightIcon size={15} class="settings-chevron" />
                           </button>
@@ -4003,6 +5740,23 @@ export function App() {
                           </button>
                         </Show>
 
+                        <Show when={matches("Lyrics providers LrcLib BetterLyrics BiniLyrics lrc.red KuGou Unison Custom")}>
+                          <button
+                            type="button"
+                            class="settings-row"
+                            onClick={() => setSettingsSection("Lyrics providers")}
+                          >
+                            <span class="settings-row-icon"><LyricsIcon size={17} /></span>
+                            <div class="settings-row-text">
+                              <div class="settings-row-title">Lyrics providers</div>
+                            </div>
+                            <span class="settings-row-value">
+                              {lyricsProviders().filter((p) => p.enabled).length} active
+                            </span>
+                            <ChevronRightIcon size={15} class="settings-chevron" />
+                          </button>
+                        </Show>
+
                         <Show when={matches("Appearance Theme Dark Light OLED")}>
                           <button
                             type="button"
@@ -4024,16 +5778,22 @@ export function App() {
                           </button>
                         </Show>
 
-                        <Show when={matches("Performance Rust Engine")}>
+                        <Show when={matches("Performance Potato Mode Reduce animation blur blend RAM cache")}>
                           <button
                             type="button"
                             class="settings-row"
-                            onClick={() => setSettingsSection("Performance")}
+                            onClick={() => {
+                              setSettingsSection("Performance");
+                              void perfGetMetrics().then(setPerfMetrics).catch(() => {});
+                            }}
                           >
                             <span class="settings-row-icon"><GaugeIcon size={17} /></span>
                             <div class="settings-row-text">
                               <div class="settings-row-title">Performance</div>
                             </div>
+                            <Show when={potatoMode()}>
+                              <span class="settings-row-value">Potato Mode</span>
+                            </Show>
                             <ChevronRightIcon size={15} class="settings-chevron" />
                           </button>
                         </Show>
@@ -4052,16 +5812,28 @@ export function App() {
                           </button>
                         </Show>
 
-                        <Show when={matches("Storage Cache")}>
+                        <Show when={matches("Storage Cache Song Limit")}>
                           <button
                             type="button"
                             class="settings-row"
-                            onClick={() => setSettingsSection("Storage")}
+                            onClick={() => {
+                              setSettingsSection("Storage");
+                              void refreshSongCacheStats();
+                            }}
                           >
                             <span class="settings-row-icon"><DatabaseIcon size={17} /></span>
                             <div class="settings-row-text">
                               <div class="settings-row-title">Storage</div>
                             </div>
+                            <span class="settings-row-value">
+                              {songCacheLimitMb() === 0
+                                ? "Cache Off"
+                                : songCacheLimitMb() >= 1000000
+                                  ? "Unlimited"
+                                  : songCacheLimitMb() >= 1024
+                                    ? `${(songCacheLimitMb() / 1024).toFixed(0)} GB`
+                                    : `${songCacheLimitMb()} MB`}
+                            </span>
                             <ChevronRightIcon size={15} class="settings-chevron" />
                           </button>
                         </Show>
@@ -4141,6 +5913,180 @@ export function App() {
 
                     {/* Sub-pages for Settings */}
                     <Show when={sec() === "Account & integrations"}>
+                      <div class="settings-group-card">
+                        <button
+                          type="button"
+                          class="settings-row"
+                          onClick={() => setSettingsSection("YouTube Music Account")}
+                        >
+                          <span class="settings-row-icon"><UserIcon size={17} /></span>
+                          <div class="settings-row-text">
+                            <div class="settings-row-title">
+                              {ytSignedIn() ? ytAccountName() || "YouTube Account" : "Sign in"}
+                            </div>
+                            <div class="settings-row-sub">Manage YouTube Music accounts</div>
+                          </div>
+                          <ChevronRightIcon size={15} class="settings-chevron" />
+                        </button>
+                      </div>
+
+                      <div class="settings-section-label">SPOTIFY</div>
+                      <div class="settings-group-card">
+                        <button
+                          type="button"
+                          class="settings-row"
+                          onClick={() => setSettingsSection("Spotify")}
+                        >
+                          <span class="settings-row-icon"><SpotifyIcon size={17} /></span>
+                          <div class="settings-row-text">
+                            <div class="settings-row-title">Spotify</div>
+                            <div class="settings-row-sub">
+                              {spotifyConnected() ? "Connected" : "Not connected"}
+                            </div>
+                          </div>
+                          <ChevronRightIcon size={15} class="settings-chevron" />
+                        </button>
+                      </div>
+                      <p class="settings-note">
+                        Sign in to load your playlists. Playback uses YouTube Music.
+                      </p>
+
+                      <div class="settings-section-label">RICH PRESENCE</div>
+                      <div class="settings-group-card">
+                        <button
+                          type="button"
+                          class="settings-row"
+                          onClick={() => setSettingsSection("Discord")}
+                        >
+                          <span class="settings-row-icon"><DiscordIcon size={17} /></span>
+                          <div class="settings-row-text">
+                            <div class="settings-row-title">Discord</div>
+                            <div class="settings-row-sub">
+                              {discordEnabled()
+                                ? discordStatus().connected
+                                  ? "Connected"
+                                  : "Enabled · waiting for Discord"
+                                : "Not connected"}
+                            </div>
+                          </div>
+                          <ChevronRightIcon size={15} class="settings-chevron" />
+                        </button>
+                      </div>
+                      <p class="settings-note">
+                        Show what you are playing on your Discord profile.
+                      </p>
+
+                      <div class="settings-section-label">SCROBBLING</div>
+                      <div class="settings-group-card">
+                        <div
+                          class="settings-row"
+                          onClick={() => setSettingsSection("ListenBrainz")}
+                        >
+                          <span class="settings-row-icon"><CloudIcon size={17} /></span>
+                          <div class="settings-row-text">
+                            <div class="settings-row-title">ListenBrainz</div>
+                            <div class="settings-row-sub">
+                              {listenBrainzToken().trim()
+                                ? listenBrainzUsername()
+                                  ? `Connected as ${listenBrainzUsername()}`
+                                  : "Token configured"
+                                : "Enter a token to enable"}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={listenBrainzEnabled()}
+                            classList={{ "settings-switch": true, on: listenBrainzEnabled() }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (!listenBrainzToken().trim()) {
+                                setSettingsSection("ListenBrainz");
+                                return;
+                              }
+                              const next = !listenBrainzEnabled();
+                              setListenBrainzEnabled(next);
+                              localStorage.setItem("bitchord_lb_enabled", next ? "1" : "0");
+                            }}
+                          />
+                        </div>
+
+                        <div
+                          class="settings-row"
+                          onClick={() => setSettingsSection("Custom server")}
+                        >
+                          <span class="settings-row-icon"><CloudIcon size={17} /></span>
+                          <div class="settings-row-text">
+                            <div class="settings-row-title">Custom server</div>
+                            <div class="settings-row-sub">
+                              {resonanceServer().trim()
+                                ? `${resonanceServer().trim()} (${resonanceUsername().trim() || "configured"})`
+                                : "Enter an address to enable"}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={resonanceEnabled()}
+                            classList={{ "settings-switch": true, on: resonanceEnabled() }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (
+                                !resonanceServer().trim() ||
+                                !resonanceUsername().trim() ||
+                                !resonanceApiKey().trim()
+                              ) {
+                                setSettingsSection("Custom server");
+                                return;
+                              }
+                              const next = !resonanceEnabled();
+                              setResonanceEnabled(next);
+                              localStorage.setItem("bitchord_res_enabled", next ? "1" : "0");
+                            }}
+                          />
+                        </div>
+
+                        <div
+                          class="settings-row"
+                          style={{
+                            opacity: lastFmSessionKey().trim() ? 1 : 0.72,
+                          }}
+                          onClick={() => setSettingsSection("Last.fm")}
+                        >
+                          <span class="settings-row-icon"><HistoryIcon size={17} /></span>
+                          <div class="settings-row-text">
+                            <div class="settings-row-title">Last.fm</div>
+                            <div class="settings-row-sub">
+                              {lastFmSessionKey().trim()
+                                ? `Connected as ${lastFmUsername() || "Last.fm user"}`
+                                : "This build has no Last.fm API key"}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={lastFmEnabled()}
+                            disabled={!lastFmSessionKey().trim()}
+                            classList={{ "settings-switch": true, on: lastFmEnabled() }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (!lastFmSessionKey().trim()) {
+                                setSettingsSection("Last.fm");
+                                return;
+                              }
+                              const next = !lastFmEnabled();
+                              setLastFmEnabled(next);
+                              localStorage.setItem("bitchord_lfm_enabled", next ? "1" : "0");
+                            }}
+                          />
+                        </div>
+                      </div>
+                      <p class="settings-note">
+                        Scrobble your listens to Last.fm, ListenBrainz and your own server. Each one works on its own, so you can turn on several.
+                      </p>
+                    </Show>
+
+                    <Show when={sec() === "YouTube Music Account"}>
                       <div class="astra-card">
                         <h3>YouTube Music &amp; Google Account</h3>
                         <p class="secondary">
@@ -4166,11 +6112,849 @@ export function App() {
                       </div>
                     </Show>
 
-                    <Show when={sec() === "Music sources"}>
+                    <Show when={sec() === "Spotify"}>
                       <div class="astra-card">
-                        <h3>InnerTube Client Profile</h3>
+                        <h3>Spotify Web Player Integration</h3>
                         <p class="secondary">
-                          Select which InnerTube player client FungChord uses when resolving streams.
+                          Sign in to load your Spotify library &amp; Liked Songs playlists. Playback resolves automatically via YouTube Music or your configured lossless addons.
+                        </p>
+                        <div class="chip-row" style={{ "margin-top": "12px" }}>
+                          <Show when={!spotifyConnected() && !spotifySigninAwaiting()}>
+                            <button
+                              type="button"
+                              class="pill-btn primary"
+                              onClick={async () => {
+                                setSpotifyMsg("");
+                                try {
+                                  await spotifyOpenSignin();
+                                  setSpotifySigninAwaiting(true);
+                                } catch (e) {
+                                  setSpotifyMsg(String(e));
+                                }
+                              }}
+                            >
+                              Sign In with Spotify
+                            </button>
+                          </Show>
+                          <Show when={spotifySigninAwaiting()}>
+                            <button
+                              type="button"
+                              class="pill-btn primary"
+                              onClick={async () => {
+                                try {
+                                  const res = await spotifyCompleteSignin();
+                                  setSpotifyConnected(res.connected);
+                                  if (res.spDc) {
+                                    localStorage.setItem("bitchord_spotify_spdc", res.spDc);
+                                    setSpotifyCookieInput(res.spDc);
+                                  }
+                                  setSpotifySigninAwaiting(false);
+                                  setSpotifyMsg("Spotify connected! Loading your playlists...");
+                                  setSpotifyLoading(true);
+                                  const pls = await spotifyGetPlaylists();
+                                  setSpotifyPlaylists(pls);
+                                  setSpotifyMsg(`Loaded ${pls.length} Spotify playlists to sidebar & Library.`);
+                                } catch (e) {
+                                  setSpotifyMsg(String(e));
+                                } finally {
+                                  setSpotifyLoading(false);
+                                }
+                              }}
+                            >
+                              Complete Spotify Sign-In
+                            </button>
+                          </Show>
+                          <Show when={spotifyConnected()}>
+                            <button
+                              type="button"
+                              class="pill-btn primary"
+                              disabled={spotifyLoading()}
+                              onClick={async () => {
+                                setSpotifyLoading(true);
+                                setSpotifyMsg("");
+                                try {
+                                  const pls = await spotifyGetPlaylists();
+                                  setSpotifyPlaylists(pls);
+                                  setSpotifyMsg(`Loaded ${pls.length} Spotify playlists.`);
+                                } catch (e) {
+                                  setSpotifyMsg(String(e));
+                                } finally {
+                                  setSpotifyLoading(false);
+                                }
+                              }}
+                            >
+                              {spotifyLoading() ? "Loading..." : "Load My Spotify Playlists"}
+                            </button>
+                            <button
+                              type="button"
+                              class="pill-btn"
+                              onClick={async () => {
+                                await spotifySignout();
+                                localStorage.removeItem("bitchord_spotify_spdc");
+                                setSpotifyCookieInput("");
+                                setSpotifyConnected(false);
+                                setSpotifyPlaylists([]);
+                                setSpotifyMsg("Signed out from Spotify.");
+                              }}
+                            >
+                              Disconnect Spotify
+                            </button>
+                          </Show>
+                        </div>
+
+                        <div style={{ "margin-top": "14px", display: "flex", gap: "8px" }}>
+                          <input
+                            type="password"
+                            class="addon-input"
+                            style={{ height: "38px" }}
+                            placeholder="Optional: paste Spotify sp_dc cookie"
+                            value={spotifyCookieInput()}
+                            onInput={(e) => setSpotifyCookieInput(e.currentTarget.value)}
+                          />
+                          <button
+                            type="button"
+                            class="pill-btn"
+                            onClick={async () => {
+                              const raw = spotifyCookieInput().trim();
+                              const res = await spotifySetCookie(raw);
+                              if (raw) {
+                                localStorage.setItem("bitchord_spotify_spdc", raw);
+                              } else {
+                                localStorage.removeItem("bitchord_spotify_spdc");
+                              }
+                              setSpotifyConnected(res.connected);
+                              if (res.connected) {
+                                try {
+                                  const pls = await spotifyGetPlaylists();
+                                  setSpotifyPlaylists(pls);
+                                  setSpotifyMsg(`Saved & loaded ${pls.length} Spotify playlists.`);
+                                } catch (e) {
+                                  setSpotifyMsg(`Cookie saved, failed loading playlists: ${String(e)}`);
+                                }
+                              } else {
+                                setSpotifyPlaylists([]);
+                                setSpotifyMsg("Cookie cleared.");
+                              }
+                            }}
+                          >
+                            Save Cookie
+                          </button>
+                        </div>
+
+                        <Show when={spotifyMsg()}>
+                          <div class="addon-test-status" style={{ "margin-top": "12px" }}>
+                            {spotifyMsg()}
+                          </div>
+                        </Show>
+
+                        <Show when={spotifyPlaylists().length > 0}>
+                          <div class="settings-group-card" style={{ "margin-top": "14px" }}>
+                            <For each={spotifyPlaylists()}>
+                              {(pl) => (
+                                <button
+                                  type="button"
+                                  class="settings-row"
+                                  onClick={async () => {
+                                    setSpotifyLoading(true);
+                                    setSpotifyMsg(`Importing "${pl.name}"...`);
+                                    try {
+                                      const tracks = await spotifyGetPlaylistTracks(pl.id);
+                                      if (tracks.length > 0) {
+                                        await importPlaylistByQuery(
+                                          pl.name,
+                                          `${tracks[0].title} ${tracks[0].artist}`
+                                        );
+                                        setSpotifyMsg(
+                                          `Imported "${pl.name}" (${tracks.length} Spotify tracks fetched).`
+                                        );
+                                      } else {
+                                        setSpotifyMsg(`No tracks found in "${pl.name}".`);
+                                      }
+                                    } catch (e) {
+                                      setSpotifyMsg(String(e));
+                                    } finally {
+                                      setSpotifyLoading(false);
+                                    }
+                                  }}
+                                >
+                                  <div class="settings-row-text">
+                                    <div class="settings-row-title">{pl.name}</div>
+                                    <div class="settings-row-sub">
+                                      {pl.owner ? `By ${pl.owner}` : "Spotify Library"}
+                                    </div>
+                                  </div>
+                                  <span class="settings-row-value">Import</span>
+                                </button>
+                              )}
+                            </For>
+                          </div>
+                        </Show>
+                      </div>
+                    </Show>
+
+                    <Show when={sec() === "Discord"}>
+                      <div class="astra-card">
+                        <h3>Discord Rich Presence (Local IPC)</h3>
+                        <p class="secondary">
+                          Broadcasts what you are listening to directly to Discord Desktop running on Windows using BitChord&apos;s app presence (App ID 1543679166967193620) without sharing your Discord password.
+                        </p>
+                        <div class="kv-row" style={{ "margin-top": "12px" }}>
+                          <span>Enable Discord Rich Presence</span>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={discordEnabled()}
+                            classList={{ "settings-switch": true, on: discordEnabled() }}
+                            onClick={async () => {
+                              const next = !discordEnabled();
+                              setDiscordEnabled(next);
+                              localStorage.setItem("bitchord_discord_enabled", next ? "1" : "0");
+                              if (next) {
+                                const st = await discordProbeIpc();
+                                setDiscordStatus(st);
+                                syncDiscordPresence(currentTrack());
+                              } else {
+                                setDiscordStatus({
+                                  connected: false,
+                                  mode: "ipc",
+                                  message: "Disabled",
+                                });
+                                void discordUpdatePresence(null);
+                              }
+                            }}
+                          />
+                        </div>
+                        <div class="kv-row">
+                          <span>Show Listen on YouTube Music button</span>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={discordShowButtons()}
+                            classList={{ "settings-switch": true, on: discordShowButtons() }}
+                            onClick={() => {
+                              const next = !discordShowButtons();
+                              setDiscordShowButtons(next);
+                              localStorage.setItem("bitchord_discord_buttons", next ? "1" : "0");
+                              syncDiscordPresence(currentTrack());
+                            }}
+                          />
+                        </div>
+                        <div class="addon-test-status" style={{ "margin-top": "12px" }}>
+                          Status: {discordStatus().message}
+                        </div>
+                        <div class="chip-row" style={{ "margin-top": "12px" }}>
+                          <button
+                            type="button"
+                            class="pill-btn primary"
+                            onClick={async () => {
+                              const st = await discordProbeIpc();
+                              setDiscordStatus(st);
+                              if (st.connected && discordEnabled()) {
+                                syncDiscordPresence(currentTrack());
+                              }
+                            }}
+                          >
+                            Test Discord Desktop Connection
+                          </button>
+                        </div>
+                      </div>
+                    </Show>
+
+                    <Show when={sec() === "ListenBrainz"}>
+                      <div class="astra-card">
+                        <h3>ListenBrainz Scrobbling</h3>
+                        <p class="secondary">
+                          Submits playing_now and finished listens directly to api.listenbrainz.org/1/submit-listens.
+                        </p>
+                        <input
+                          type="password"
+                          class="addon-input"
+                          style={{ "margin-top": "12px" }}
+                          placeholder="ListenBrainz User Token"
+                          value={listenBrainzToken()}
+                          onInput={(e) => setListenBrainzToken(e.currentTarget.value)}
+                        />
+                        <Show when={listenBrainzMsg()}>
+                          <div class="addon-test-status" style={{ "margin-top": "10px" }}>
+                            {listenBrainzMsg()}
+                          </div>
+                        </Show>
+                        <div class="chip-row" style={{ "margin-top": "12px" }}>
+                          <button
+                            type="button"
+                            class="pill-btn primary"
+                            onClick={async () => {
+                              const tok = listenBrainzToken().trim();
+                              if (!tok) return;
+                              const res = await scrobbleValidateListenBrainz(tok);
+                              setListenBrainzMsg(res.message);
+                              if (res.ok) {
+                                localStorage.setItem("bitchord_lb_token", tok);
+                                localStorage.setItem("bitchord_lb_user", res.username || "");
+                                localStorage.setItem("bitchord_lb_enabled", "1");
+                                setListenBrainzUsername(res.username || "");
+                                setListenBrainzEnabled(true);
+                              }
+                            }}
+                          >
+                            Validate &amp; Enable
+                          </button>
+                          <button
+                            type="button"
+                            class="pill-btn"
+                            onClick={() => {
+                              localStorage.removeItem("bitchord_lb_token");
+                              localStorage.removeItem("bitchord_lb_user");
+                              localStorage.setItem("bitchord_lb_enabled", "0");
+                              setListenBrainzToken("");
+                              setListenBrainzUsername("");
+                              setListenBrainzEnabled(false);
+                              setListenBrainzMsg("Token cleared.");
+                            }}
+                          >
+                            Clear
+                          </button>
+                        </div>
+                      </div>
+                    </Show>
+
+                    <Show when={sec() === "Custom server"}>
+                      <div class="astra-card">
+                        <h3>Custom Scrobble Server (Resonance)</h3>
+                        <p class="secondary">
+                          Self-hosted Resonance REST server (/api/v1/users/{"{name}"}/nowplaying &amp; /listens).
+                        </p>
+                        <div style={{ display: "flex", "flex-direction": "column", gap: "10px", "margin-top": "12px" }}>
+                          <input
+                            type="text"
+                            class="addon-input"
+                            placeholder="Server URL (e.g. https://scrobble.example.com)"
+                            value={resonanceServer()}
+                            onInput={(e) => setResonanceServer(e.currentTarget.value)}
+                          />
+                          <input
+                            type="text"
+                            class="addon-input"
+                            placeholder="Username"
+                            value={resonanceUsername()}
+                            onInput={(e) => setResonanceUsername(e.currentTarget.value)}
+                          />
+                          <input
+                            type="password"
+                            class="addon-input"
+                            placeholder="Bearer API Key"
+                            value={resonanceApiKey()}
+                            onInput={(e) => setResonanceApiKey(e.currentTarget.value)}
+                          />
+                        </div>
+                        <Show when={resonanceMsg()}>
+                          <div class="addon-test-status" style={{ "margin-top": "10px" }}>
+                            {resonanceMsg()}
+                          </div>
+                        </Show>
+                        <div class="chip-row" style={{ "margin-top": "12px" }}>
+                          <button
+                            type="button"
+                            class="pill-btn primary"
+                            onClick={async () => {
+                              const res = await scrobbleValidateResonance(
+                                resonanceServer(),
+                                resonanceUsername(),
+                                resonanceApiKey()
+                              );
+                              setResonanceMsg(res.message);
+                              if (res.ok) {
+                                localStorage.setItem("bitchord_res_server", resonanceServer().trim());
+                                localStorage.setItem("bitchord_res_user", resonanceUsername().trim());
+                                localStorage.setItem("bitchord_res_key", resonanceApiKey().trim());
+                                localStorage.setItem("bitchord_res_enabled", "1");
+                                setResonanceEnabled(true);
+                              }
+                            }}
+                          >
+                            Test &amp; Enable
+                          </button>
+                          <button
+                            type="button"
+                            class="pill-btn"
+                            onClick={() => {
+                              localStorage.removeItem("bitchord_res_server");
+                              localStorage.removeItem("bitchord_res_user");
+                              localStorage.removeItem("bitchord_res_key");
+                              localStorage.setItem("bitchord_res_enabled", "0");
+                              setResonanceServer("");
+                              setResonanceUsername("");
+                              setResonanceApiKey("");
+                              setResonanceEnabled(false);
+                              setResonanceMsg("Custom server cleared.");
+                            }}
+                          >
+                            Clear
+                          </button>
+                        </div>
+                      </div>
+                    </Show>
+
+                    <Show when={sec() === "Last.fm"}>
+                      <div class="astra-card">
+                        <h3>Last.fm Scrobbling</h3>
+                        <p class="secondary">
+                          Community open-source builds do not bundle private Last.fm API secrets. Enter your own Last.fm API Key &amp; Secret to connect your account.
+                        </p>
+                        <div style={{ display: "flex", "flex-direction": "column", gap: "10px", "margin-top": "12px" }}>
+                          <input
+                            type="text"
+                            class="addon-input"
+                            placeholder="Last.fm API Key"
+                            value={lastFmApiKey()}
+                            onInput={(e) => setLastFmApiKey(e.currentTarget.value)}
+                          />
+                          <input
+                            type="password"
+                            class="addon-input"
+                            placeholder="Last.fm Shared Secret"
+                            value={lastFmSecret()}
+                            onInput={(e) => setLastFmSecret(e.currentTarget.value)}
+                          />
+                          <input
+                            type="text"
+                            class="addon-input"
+                            placeholder="Last.fm Username"
+                            value={lastFmUsername()}
+                            onInput={(e) => setLastFmUsername(e.currentTarget.value)}
+                          />
+                          <input
+                            type="password"
+                            class="addon-input"
+                            placeholder="Last.fm Password (used once for session key)"
+                            value={lastFmPassword()}
+                            onInput={(e) => setLastFmPassword(e.currentTarget.value)}
+                          />
+                        </div>
+                        <Show when={lastFmMsg()}>
+                          <div class="addon-test-status" style={{ "margin-top": "10px" }}>
+                            {lastFmMsg()}
+                          </div>
+                        </Show>
+                        <div class="chip-row" style={{ "margin-top": "12px" }}>
+                          <button
+                            type="button"
+                            class="pill-btn primary"
+                            onClick={async () => {
+                              const res = await scrobbleLastFmAuth(
+                                lastFmApiKey(),
+                                lastFmSecret(),
+                                lastFmUsername(),
+                                lastFmPassword()
+                              );
+                              setLastFmMsg(res.message);
+                              if (res.ok) {
+                                localStorage.setItem("bitchord_lfm_apikey", lastFmApiKey().trim());
+                                localStorage.setItem("bitchord_lfm_secret", lastFmSecret().trim());
+                                localStorage.setItem("bitchord_lfm_sk", res.sessionKey);
+                                localStorage.setItem("bitchord_lfm_user", res.username);
+                                localStorage.setItem("bitchord_lfm_enabled", "1");
+                                setLastFmSessionKey(res.sessionKey);
+                                setLastFmUsername(res.username);
+                                setLastFmPassword("");
+                                setLastFmEnabled(true);
+                              }
+                            }}
+                          >
+                            Connect Last.fm
+                          </button>
+                          <button
+                            type="button"
+                            class="pill-btn"
+                            onClick={() => {
+                              localStorage.removeItem("bitchord_lfm_sk");
+                              localStorage.setItem("bitchord_lfm_enabled", "0");
+                              setLastFmSessionKey("");
+                              setLastFmEnabled(false);
+                              setLastFmMsg("Last.fm disconnected.");
+                            }}
+                          >
+                            Disconnect
+                          </button>
+                        </div>
+                      </div>
+                    </Show>
+
+                    <Show when={sec() === "Downloads"}>
+                      <div class="astra-card">
+                        <h3>Download Folder</h3>
+                        <p class="secondary">
+                          Choose where downloaded tracks from FungChord are saved on your computer.
+                        </p>
+                        <div style={{ display: "flex", gap: "8px", "margin-top": "12px" }}>
+                          <input
+                            type="text"
+                            class="addon-input"
+                            style={{ height: "40px" }}
+                            value={downloadsDirDraft()}
+                            onInput={(e) => setDownloadsDirDraft(e.currentTarget.value)}
+                            placeholder="C:\Users\...\Music\FungChord"
+                          />
+                          <button
+                            type="button"
+                            class="pill-btn"
+                            onClick={() => void handleBrowseDownloadsFolder()}
+                          >
+                            Browse...
+                          </button>
+                          <button
+                            type="button"
+                            class="pill-btn primary"
+                            onClick={() => void updateDownloadsFolder(downloadsDirDraft())}
+                          >
+                            Save
+                          </button>
+                        </div>
+
+                        <div class="chip-row" style={{ "margin-top": "12px" }}>
+                          <button
+                            type="button"
+                            class="pill-btn primary"
+                            onClick={() => void handleOpenDownloadsExplorer()}
+                          >
+                            Open Folder in File Explorer
+                          </button>
+                          <button
+                            type="button"
+                            class="pill-btn"
+                            onClick={async () => {
+                              const def = await downloadsDefaultDir();
+                              await updateDownloadsFolder(def);
+                            }}
+                          >
+                            Reset Default
+                          </button>
+                        </div>
+
+                        <Show when={downloadsMsg()}>
+                          <div class="addon-test-status" style={{ "margin-top": "12px" }}>
+                            {downloadsMsg()}
+                          </div>
+                        </Show>
+                      </div>
+
+                      <div class="astra-card">
+                        <div class="shelf-header">
+                          <h3>Downloaded Music ({downloadedFiles().length})</h3>
+                          <button
+                            type="button"
+                            class="pill-btn"
+                            onClick={() => void refreshDownloadsList()}
+                          >
+                            Refresh
+                          </button>
+                        </div>
+                        <Show
+                          when={downloadedFiles().length > 0}
+                          fallback={
+                            <p class="secondary" style={{ margin: "8px 0 0" }}>
+                              No audio files inside this folder yet. Downloads follow your Audio quality ({audioQualityLabel(audioQuality())}) &amp; Music sources order.
+                            </p>
+                          }
+                        >
+                          <div class="settings-group-card" style={{ "margin-top": "10px" }}>
+                            <For each={downloadedFiles()}>
+                              {(file) => (
+                                <div
+                                  class="settings-row"
+                                  onClick={() => void playDownloadedTrack(file)}
+                                >
+                                  <span class="settings-row-icon"><DownloadIcon size={16} /></span>
+                                  <div class="settings-row-text">
+                                    <div class="settings-row-title">{file.fileName}</div>
+                                    <div class="settings-row-sub">
+                                      {file.ext.toUpperCase()} · {(file.sizeBytes / (1024 * 1024)).toFixed(2)} MB
+                                    </div>
+                                  </div>
+                                  <div class="chip-row" onClick={(e) => e.stopPropagation()}>
+                                    <button
+                                      type="button"
+                                      class="pill-btn"
+                                      onClick={() => void handleOpenDownloadsExplorer(file.filePath, true)}
+                                    >
+                                      Show in Explorer
+                                    </button>
+                                    <button
+                                      type="button"
+                                      class="source-icon-btn danger"
+                                      title="Delete file"
+                                      onClick={async () => {
+                                        await downloadsDeleteFile(file.filePath);
+                                        await refreshDownloadsList();
+                                      }}
+                                    >
+                                      <TrashIcon size={14} />
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
+                            </For>
+                          </div>
+                        </Show>
+                      </div>
+                    </Show>
+
+                    <Show when={sec() === "Audio quality"}>
+                      <div class="settings-group-card">
+                        <For each={AUDIO_QUALITY_OPTIONS}>
+                          {(opt) => {
+                            const selected = () => audioQuality() === opt.id;
+                            return (
+                              <button
+                                type="button"
+                                class="settings-row settings-radio-row"
+                                onClick={() => selectAudioQuality(opt.id)}
+                              >
+                                <div class="settings-row-text">
+                                  <div class="settings-row-title">{opt.label}</div>
+                                  <div class="settings-row-sub">{opt.sub}</div>
+                                </div>
+                                <Show when={selected()}>
+                                  <span class="settings-check-mark">
+                                    <CheckIcon size={17} />
+                                  </span>
+                                </Show>
+                              </button>
+                            );
+                          }}
+                        </For>
+                      </div>
+                      <p class="settings-note">
+                        Audio quality determines which streaming sources can play.
+                      </p>
+                    </Show>
+
+                    <Show when={sec() === "Lyrics providers"}>
+                      <div class="settings-group-card">
+                        <For each={lyricsProviders()}>
+                          {(prov, idx) => (
+                            <div
+                              class="settings-row"
+                              onClick={() => toggleLyricsProvider(prov.id)}
+                            >
+                              <span class="source-index-num">{idx() + 1}</span>
+                              <span class="settings-row-icon"><LyricsIcon size={16} /></span>
+                              <div class="settings-row-text">
+                                <div class="settings-row-title">
+                                  {prov.name}
+                                  {prov.kind === "custom" ? (
+                                    <span class="perf-mvp-badge" style={{ "margin-left": "8px" }}>
+                                      Custom
+                                    </span>
+                                  ) : null}
+                                </div>
+                                <div class="settings-row-sub">
+                                  {prov.detail ||
+                                    (prov.wordSynced ? "Word-synced" : "Line-synced")}
+                                </div>
+                              </div>
+                              <div
+                                class="source-row-controls"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <button
+                                  type="button"
+                                  class="source-icon-btn"
+                                  title="Move up priority"
+                                  disabled={idx() === 0}
+                                  onClick={() => moveLyricsProvider(idx(), -1)}
+                                >
+                                  ↑
+                                </button>
+                                <button
+                                  type="button"
+                                  class="source-icon-btn"
+                                  title="Move down priority"
+                                  disabled={idx() === lyricsProviders().length - 1}
+                                  onClick={() => moveLyricsProvider(idx(), 1)}
+                                >
+                                  ↓
+                                </button>
+                                <Show when={prov.kind === "custom"}>
+                                  <button
+                                    type="button"
+                                    class="source-icon-btn danger"
+                                    title="Remove custom provider"
+                                    onClick={() => removeLyricsProvider(prov.id)}
+                                  >
+                                    <TrashIcon size={14} />
+                                  </button>
+                                </Show>
+                                <button
+                                  type="button"
+                                  role="switch"
+                                  aria-checked={prov.enabled}
+                                  classList={{ "settings-switch": true, on: prov.enabled }}
+                                  onClick={() => toggleLyricsProvider(prov.id)}
+                                />
+                              </div>
+                            </div>
+                          )}
+                        </For>
+
+                        <button
+                          type="button"
+                          class="settings-row"
+                          onClick={openAddLyricsProviderModal}
+                        >
+                          <span class="settings-row-icon" style={{ "margin-left": "16px" }}>
+                            <PlusIcon size={17} />
+                          </span>
+                          <div class="settings-row-text">
+                            <div class="settings-row-title">Add lyrics provider</div>
+                            <div class="settings-row-sub">
+                              Add a custom HTTP endpoint returning LRC, TTML, JSON, or plain lyrics.
+                            </div>
+                          </div>
+                          <ChevronRightIcon size={15} class="settings-chevron" />
+                        </button>
+                      </div>
+
+                      <div class="chip-row">
+                        <button
+                          type="button"
+                          class="pill-btn"
+                          onClick={() => persistLyricsProviders(DEFAULT_LYRICS_PROVIDERS)}
+                        >
+                          Reset Default Priority
+                        </button>
+                        <Show when={currentTrack()}>
+                          <button
+                            type="button"
+                            class="pill-btn primary"
+                            onClick={() => void loadLyricsForTrack(currentTrack()!)}
+                          >
+                            Reload Lyrics for Current Song
+                          </button>
+                        </Show>
+                      </div>
+                      <p class="settings-note">
+                        FungChord asks enabled providers in order until synced lyrics are found, falling back to plain lyrics if no timed lines exist.
+                      </p>
+                    </Show>
+
+                    <Show when={sec() === "Music sources"}>
+                      <div class="settings-group-card">
+                        <For each={addonSources()}>
+                          {(addon, idx) => (
+                            <div
+                              class="settings-row"
+                              onClick={() => toggleAddonEnabled(addon.id)}
+                            >
+                              <span class="source-index-num">{idx() + 1}</span>
+                              <span class="settings-row-icon"><PuzzleIcon size={17} /></span>
+                              <div class="settings-row-text">
+                                <div class="settings-row-title">{addon.name}</div>
+                                <div class="settings-row-sub">
+                                  {addon.supportsLossless
+                                    ? "Lossless · Addon server"
+                                    : "Custom HTTP addon"}
+                                  {addon.version ? ` · v${addon.version}` : ""}
+                                </div>
+                              </div>
+                              <div
+                                class="source-row-controls"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <Show when={addonSources().length > 1}>
+                                  <button
+                                    type="button"
+                                    class="source-icon-btn"
+                                    title="Move up priority"
+                                    disabled={idx() === 0}
+                                    onClick={() => moveAddonPriority(idx(), -1)}
+                                  >
+                                    ↑
+                                  </button>
+                                  <button
+                                    type="button"
+                                    class="source-icon-btn"
+                                    title="Move down priority"
+                                    disabled={idx() === addonSources().length - 1}
+                                    onClick={() => moveAddonPriority(idx(), 1)}
+                                  >
+                                    ↓
+                                  </button>
+                                </Show>
+                                <button
+                                  type="button"
+                                  class="source-icon-btn danger"
+                                  title="Remove addon"
+                                  onClick={() => removeAddonSource(addon.id)}
+                                >
+                                  <TrashIcon size={14} />
+                                </button>
+                                <button
+                                  type="button"
+                                  role="switch"
+                                  aria-checked={addon.enabled}
+                                  classList={{ "settings-switch": true, on: addon.enabled }}
+                                  onClick={() => toggleAddonEnabled(addon.id)}
+                                />
+                              </div>
+                            </div>
+                          )}
+                        </For>
+
+                        <div
+                          class="settings-row"
+                          onClick={toggleJioSaavnSource}
+                        >
+                          <span class="source-index-num">{addonSources().length + 1}</span>
+                          <span class="settings-row-icon"><WaveformIcon size={17} /></span>
+                          <div class="settings-row-text">
+                            <div class="settings-row-title">JioSaavn</div>
+                            <div class="settings-row-sub">High Quality · 320kbps</div>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={jiosaavnEnabled()}
+                            classList={{ "settings-switch": true, on: jiosaavnEnabled() }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleJioSaavnSource();
+                            }}
+                          />
+                        </div>
+
+                        <div class="settings-row" style={{ cursor: "default" }}>
+                          <span class="source-index-num">{addonSources().length + 2}</span>
+                          <span class="settings-row-icon"><PlayCircleIcon size={17} /></span>
+                          <div class="settings-row-text">
+                            <div class="settings-row-title">YouTube Music</div>
+                            <div class="settings-row-sub">Lossy · Full catalogue · Radio</div>
+                          </div>
+                          <span class="source-always-on">Always on</span>
+                        </div>
+
+                        <button
+                          type="button"
+                          class="settings-row"
+                          onClick={openAddSourceModal}
+                        >
+                          <span class="settings-row-icon" style={{ "margin-left": "16px" }}>
+                            <PlusIcon size={17} />
+                          </span>
+                          <div class="settings-row-text">
+                            <div class="settings-row-title">Add a source</div>
+                            <div class="settings-row-sub">
+                              An addon server you host or were given a link to. Searched and streamed over plain HTTP — no code is downloaded or run.
+                            </div>
+                          </div>
+                          <ChevronRightIcon size={15} class="settings-chevron" />
+                        </button>
+                      </div>
+
+                      <div class="astra-card">
+                        <h3>YouTube InnerTube Fallback Profile</h3>
+                        <p class="secondary">
+                          Used when resolving tracks via YouTube Music fallback or playing Music Videos.
                         </p>
                         <div class="chip-row" style={{ "margin-top": "12px" }}>
                           <For
@@ -4275,6 +7059,77 @@ export function App() {
                             onClick={() => void applyDsp({ bitPerfect: !dsp().bitPerfect })}
                           />
                         </div>
+                        <div class="kv-row">
+                          <span>Playback Speed ({(dsp().playbackSpeed ?? 1).toFixed(2)}×)</span>
+                          <div class="chip-row">
+                            {[0.75, 1, 1.25, 1.5, 2].map((spd) => (
+                              <button
+                                type="button"
+                                classList={{
+                                  chip: true,
+                                  active: Math.abs((dsp().playbackSpeed ?? 1) - spd) < 0.02,
+                                }}
+                                onClick={() => void applyDsp({ playbackSpeed: spd })}
+                              >
+                                {spd}×
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                        <div class="kv-row">
+                          <span>
+                            Smooth Crossfade ({crossfadeSecs() === 0 ? "Off" : `${crossfadeSecs()}s`})
+                          </span>
+                          <input
+                            type="range"
+                            min={0}
+                            max={8}
+                            step={1}
+                            value={crossfadeSecs()}
+                            onInput={(e) => {
+                              const v = Number(e.currentTarget.value);
+                              setCrossfadeSecs(v);
+                              localStorage.setItem("bitchord_crossfade_secs", String(v));
+                              if (v === 0) void audioSetFadeGain(1.0);
+                            }}
+                            style={{ width: "140px", "accent-color": "var(--nav-accent)" }}
+                          />
+                        </div>
+                        <div class="kv-row" style={{ "align-items": "flex-start", "flex-direction": "column", gap: "8px" }}>
+                          <div style={{ display: "flex", width: "100%", "justify-content": "space-between", "align-items": "center" }}>
+                            <span>Sleep Timer</span>
+                            <Show when={sleepTimerMode() !== "off"}>
+                              <strong style={{ color: "var(--nav-accent)", "font-size": "12px" }}>
+                                {sleepRemainingLabel() || "Active"}
+                              </strong>
+                            </Show>
+                          </div>
+                          <div class="chip-row">
+                            <button
+                              type="button"
+                              classList={{ chip: true, active: sleepTimerMode() === "off" }}
+                              onClick={() => setSleepTimer("off")}
+                            >
+                              Off
+                            </button>
+                            <button
+                              type="button"
+                              classList={{ chip: true, active: sleepTimerMode() === "track" }}
+                              onClick={() => setSleepTimer("track")}
+                            >
+                              End of track
+                            </button>
+                            {[15, 30, 45, 60].map((mins) => (
+                              <button
+                                type="button"
+                                class="chip"
+                                onClick={() => setSleepTimer("timer", mins)}
+                              >
+                                {mins}m
+                              </button>
+                            ))}
+                          </div>
+                        </div>
                         <div style={{ "margin-top": "12px" }}>
                           <button
                             type="button"
@@ -4288,8 +7143,178 @@ export function App() {
                     </Show>
 
                     <Show when={sec() === "Performance"}>
+                      <div class="settings-group-card">
+                        <div
+                          class="settings-row"
+                          onClick={() => {
+                            if (potatoMode()) return;
+                            const next = !reduceAnimation();
+                            setReduceAnimation(next);
+                            localStorage.setItem("bitchord_perf_reduce_motion", next ? "1" : "0");
+                          }}
+                        >
+                          <span class="settings-row-icon"><RunnerMotionIcon size={17} /></span>
+                          <div class="settings-row-text">
+                            <div class="settings-row-title">Reduce animation</div>
+                            <div class="settings-row-sub">
+                              Limit interface motion and transitions.
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={reduceAnimation() || potatoMode()}
+                            disabled={potatoMode()}
+                            classList={{
+                              "settings-switch": true,
+                              on: reduceAnimation() || potatoMode(),
+                            }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (potatoMode()) return;
+                              const next = !reduceAnimation();
+                              setReduceAnimation(next);
+                              localStorage.setItem("bitchord_perf_reduce_motion", next ? "1" : "0");
+                            }}
+                          />
+                        </div>
+
+                        <div
+                          class="settings-row"
+                          onClick={() => {
+                            if (potatoMode()) return;
+                            const next = !reduceBlur();
+                            setReduceBlur(next);
+                            localStorage.setItem("bitchord_perf_reduce_blur", next ? "1" : "0");
+                          }}
+                        >
+                          <span class="settings-row-icon"><DropletBlurIcon size={17} /></span>
+                          <div class="settings-row-text">
+                            <div class="settings-row-title">Reduce Blur</div>
+                            <div class="settings-row-sub">
+                              Turn off blur effects across the interface for a lighter, more responsive experience.
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={reduceBlur() || potatoMode()}
+                            disabled={potatoMode()}
+                            classList={{
+                              "settings-switch": true,
+                              on: reduceBlur() || potatoMode(),
+                            }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (potatoMode()) return;
+                              const next = !reduceBlur();
+                              setReduceBlur(next);
+                              localStorage.setItem("bitchord_perf_reduce_blur", next ? "1" : "0");
+                            }}
+                          />
+                        </div>
+
+                        <div
+                          class="settings-row"
+                          onClick={() => {
+                            if (potatoMode()) return;
+                            const next = !disableBlend();
+                            setDisableBlend(next);
+                            localStorage.setItem("bitchord_perf_disable_blend", next ? "1" : "0");
+                          }}
+                        >
+                          <span class="settings-row-icon"><BlendContrastIcon size={17} /></span>
+                          <div class="settings-row-text">
+                            <div class="settings-row-title">Disable blend effects</div>
+                            <div class="settings-row-sub">
+                              Shows player icons, text and dark menus in plain white instead of tinting them with the artwork.
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={disableBlend() || potatoMode()}
+                            disabled={potatoMode()}
+                            classList={{
+                              "settings-switch": true,
+                              on: disableBlend() || potatoMode(),
+                            }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (potatoMode()) return;
+                              const next = !disableBlend();
+                              setDisableBlend(next);
+                              localStorage.setItem("bitchord_perf_disable_blend", next ? "1" : "0");
+                            }}
+                          />
+                        </div>
+
+                        <div
+                          class="settings-row"
+                          onClick={() => void applyPotatoMode(!potatoMode())}
+                        >
+                          <span class="settings-row-icon"><ZapBoltIcon size={17} /></span>
+                          <div class="settings-row-text">
+                            <div class="settings-row-title">
+                              Potato Mode
+                              <span class="perf-mvp-badge">MVP</span>
+                            </div>
+                            <div class="settings-row-sub">
+                              Extreme performance: turns off all animations, liquid glass &amp; artwork tinting, trims RAM/proxy caches, throttles background polling, and locks lightweight fast streaming.
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={potatoMode()}
+                            classList={{ "settings-switch": true, on: potatoMode() }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void applyPotatoMode(!potatoMode());
+                            }}
+                          />
+                        </div>
+                      </div>
+
+                      <Show when={potatoMode() && perfTrimInfo()}>
+                        {(info) => (
+                          <p class="settings-note">
+                            Potato Mode active · Polling 950ms · Lightweight AAC stream ·{" "}
+                            {info().botguardClosed ? "BotGuard WebView freed · " : ""}
+                            {info().clearedStreamTickets > 0
+                              ? `${info().clearedStreamTickets} stale stream tickets freed · `
+                              : ""}
+                            {info().workingSetTrimmed ? "Windows RAM working set trimmed" : "RAM & GPU layers minimized"}
+                          </p>
+                        )}
+                      </Show>
+
                       <div class="astra-card">
-                        <h3>FungChord Rust Engine Telemetry</h3>
+                        <div class="shelf-header">
+                          <h3>FungChord Rust Engine Telemetry</h3>
+                          <div class="chip-row">
+                            <button
+                              type="button"
+                              class="pill-btn"
+                              onClick={async () => {
+                                const trim = await perfApplyMode(true, theme() !== "light");
+                                setPerfTrimInfo(trim);
+                                setPerfMetrics(await perfGetMetrics());
+                              }}
+                            >
+                              Trim RAM Now
+                            </button>
+                            <button
+                              type="button"
+                              class="pill-btn"
+                              onClick={async () => {
+                                setPerfMetrics(await perfGetMetrics());
+                              }}
+                            >
+                              Refresh
+                            </button>
+                          </div>
+                        </div>
                         <div class="kv-row">
                           <span>Platform</span>
                           <strong>{engineStatus()?.platform ?? "windows-x86_64"}</strong>
@@ -4298,6 +7323,20 @@ export function App() {
                           <span>UI Stack</span>
                           <strong>{engineStatus()?.uiStack ?? "Tauri v2 + SolidJS (WebView2)"}</strong>
                         </div>
+                        <Show when={perfMetrics()}>
+                          {(m) => (
+                            <>
+                              <div class="kv-row">
+                                <span>Rust Core Working Set RAM</span>
+                                <strong>{m().workingSetMb.toFixed(1)} MB (Peak {m().peakWorkingSetMb.toFixed(1)} MB)</strong>
+                              </div>
+                              <div class="kv-row">
+                                <span>Private Commit / Uptime</span>
+                                <strong>{m().privateMb.toFixed(1)} MB · {m().uptimeSecs}s</strong>
+                              </div>
+                            </>
+                          )}
+                        </Show>
                         <div class="kv-row">
                           <span>Local Stream Proxy</span>
                           <strong>{engineStatus()?.streamProxyUrl ?? "-"}</strong>
@@ -4317,8 +7356,9 @@ export function App() {
                           <div class="kv-row">
                             <span>Last Resolve</span>
                             <strong>
-                              {resolvedPlayback()!.player.clientUsed} ·{" "}
-                              {resolvedPlayback()!.player.resolveMs}ms
+                              {resolvedPlayback()!.resolvedSource?.qualityLabel ??
+                                resolvedPlayback()!.player.clientUsed}{" "}
+                              · {resolvedPlayback()!.player.resolveMs}ms
                             </strong>
                           </div>
                         </Show>
@@ -4326,6 +7366,65 @@ export function App() {
                     </Show>
 
                     <Show when={sec() === "Storage"}>
+                      <div class="astra-card">
+                        <div class="shelf-header">
+                          <h3>Song Cache Limit</h3>
+                          <button
+                            type="button"
+                            class="pill-btn"
+                            onClick={async () => {
+                              setSongCacheStats(await storageClearSongCache());
+                            }}
+                          >
+                            Clear Cache
+                          </button>
+                        </div>
+                        <p class="secondary">
+                          Caches streamed songs locally for instant replay and automatically trims oldest tracks when usage passes the limit.
+                        </p>
+
+                        <div class="kv-row" style={{ "margin-top": "10px" }}>
+                          <span>Current Usage</span>
+                          <strong>
+                            {((songCacheStats()?.usedBytes ?? 0) / (1024 * 1024)).toFixed(1)} MB ·{" "}
+                            {songCacheStats()?.fileCount ?? 0} songs
+                          </strong>
+                        </div>
+                        <Show when={songCacheStats()?.cacheDir}>
+                          <div class="secondary" style={{ "font-size": "11.5px", "margin-top": "4px" }}>
+                            {songCacheStats()!.cacheDir}
+                          </div>
+                        </Show>
+
+                        <div class="chip-row" style={{ "margin-top": "12px" }}>
+                          <For
+                            each={[
+                              { mb: 0, label: "Off (0 MB)" },
+                              { mb: 128, label: "128 MB" },
+                              { mb: 256, label: "256 MB" },
+                              { mb: 512, label: "512 MB" },
+                              { mb: 1024, label: "1 GB" },
+                              { mb: 2048, label: "2 GB" },
+                              { mb: 4096, label: "4 GB" },
+                              { mb: 1000000, label: "Unlimited" },
+                            ]}
+                          >
+                            {(opt) => (
+                              <button
+                                type="button"
+                                classList={{
+                                  chip: true,
+                                  active: songCacheLimitMb() === opt.mb,
+                                }}
+                                onClick={() => void updateSongCacheLimit(opt.mb)}
+                              >
+                                {opt.label}
+                              </button>
+                            )}
+                          </For>
+                        </div>
+                      </div>
+
                       <div class="astra-card">
                         <h3>Local Storage</h3>
                         <div class="kv-row">
@@ -4365,16 +7464,35 @@ export function App() {
                       <div class="astra-card">
                         <h3>Backup &amp; Restore</h3>
                         <p class="secondary">
-                          Export your playlists, listening stats, history, and subscribed artists as JSON.
+                          Export or restore your playlists, listening stats, history, and subscribed artists as JSON.
                         </p>
-                        <button
-                          type="button"
-                          class="pill-btn primary"
-                          style={{ "margin-top": "10px" }}
-                          onClick={exportBackupJson}
-                        >
-                          Export FungChord Backup (.json)
-                        </button>
+                        <div style={{ display: "flex", gap: "10px", "flex-wrap": "wrap", "margin-top": "12px" }}>
+                          <button
+                            type="button"
+                            class="pill-btn primary"
+                            onClick={exportBackupJson}
+                          >
+                            Export FungChord Backup (.json)
+                          </button>
+                          <label class="pill-btn" style={{ cursor: "pointer" }}>
+                            Restore from Backup (.json)
+                            <input
+                              type="file"
+                              accept=".json,application/json"
+                              style={{ display: "none" }}
+                              onChange={(e) => {
+                                const f = e.currentTarget.files?.[0];
+                                if (f) void importBackupJson(f);
+                                e.currentTarget.value = "";
+                              }}
+                            />
+                          </label>
+                        </div>
+                        <Show when={backupStatusMsg()}>
+                          <p class="secondary" style={{ "margin-top": "10px", "font-size": "12.5px", color: "var(--nav-accent)" }}>
+                            {backupStatusMsg()}
+                          </p>
+                        </Show>
                       </div>
                     </Show>
 
@@ -4421,23 +7539,500 @@ export function App() {
                           />
                         </div>
                         <div class="kv-row">
+                          <span>Minimize to System Tray on Close</span>
+                          <button
+                            type="button"
+                            classList={{ "settings-switch": true, on: minimizeToTray() }}
+                            onClick={() => {
+                              const next = !minimizeToTray();
+                              setMinimizeToTray(next);
+                              localStorage.setItem("bitchord_minimize_to_tray", next ? "1" : "0");
+                              void osSetTrayBehavior(next);
+                            }}
+                          />
+                        </div>
+                        <div class="kv-row">
+                          <span>Global Windows Multimedia Keys (Play/Next/Prev)</span>
+                          <button
+                            type="button"
+                            classList={{ "settings-switch": true, on: mediaKeysEnabled() }}
+                            onClick={() => {
+                              const next = !mediaKeysEnabled();
+                              setMediaKeysEnabled(next);
+                              localStorage.setItem("bitchord_media_keys", next ? "1" : "0");
+                              void osSetMediaKeys(next);
+                            }}
+                          />
+                        </div>
+                        <div class="kv-row">
+                          <span>Floating Desktop Lyrics Window (Always on Top)</span>
+                          <button
+                            type="button"
+                            classList={{ "settings-switch": true, on: osdLyricsOpen() }}
+                            onClick={() => void toggleOsdLyrics()}
+                          />
+                        </div>
+                        <div class="kv-row">
+                          <span>Software Update Notifications (GitHub Releases)</span>
+                          <button
+                            type="button"
+                            classList={{ "settings-switch": true, on: updateNotifEnabled() }}
+                            onClick={() => {
+                              const next = !updateNotifEnabled();
+                              setUpdateNotifEnabled(next);
+                              localStorage.setItem("bitchord_update_notif", next ? "1" : "0");
+                            }}
+                          />
+                        </div>
+                        <div class="kv-row">
+                          <span>Auto-Download &amp; Install Available Updates</span>
+                          <button
+                            type="button"
+                            classList={{ "settings-switch": true, on: autoInstallUpdates() }}
+                            onClick={() => {
+                              const next = !autoInstallUpdates();
+                              setAutoInstallUpdates(next);
+                              localStorage.setItem("bitchord_auto_install_updates", next ? "1" : "0");
+                            }}
+                          />
+                        </div>
+                        <div class="kv-row">
                           <span>Windows DWM Mica Backdrop</span>
-                          <strong>Enabled</strong>
+                          <strong>{potatoMode() ? "Bypassed (Potato)" : "Enabled"}</strong>
                         </div>
                       </div>
                     </Show>
 
-                    <Show
-                      when={
-                        sec() === "Listen together" ||
-                        sec() === "Cross Control Settings"
-                      }
-                    >
+                    <Show when={sec() === "Listen together"}>
                       <div class="astra-card">
-                        <h3>{sec()}</h3>
-                        <p class="secondary" style={{ margin: 0 }}>
-                          Planned companion sync feature for FungChord Desktop. Core playback, library, and WASAPI audio engine are active.
+                        <h3>Rust Host Server &amp; Party Endpoint</h3>
+                        <p class="secondary">
+                          Connect to an existing BitChord Listen Together server or run FungChord&apos;s native Rust Axum party server right on this PC (zero Go dependency).
                         </p>
+                        <div style={{ display: "flex", gap: "8px", "margin-top": "12px" }}>
+                          <input
+                            type="text"
+                            class="addon-input"
+                            style={{ height: "38px" }}
+                            value={partyServerUrl()}
+                            onInput={(e) => {
+                              setPartyServerUrl(e.currentTarget.value);
+                              localStorage.setItem("bitchord_party_server", e.currentTarget.value);
+                            }}
+                            placeholder="https://api.bitchord.kushagrasingh.in"
+                          />
+                          <button
+                            type="button"
+                            class="pill-btn"
+                            onClick={() => {
+                              const def = "https://api.bitchord.kushagrasingh.in";
+                              setPartyServerUrl(def);
+                              localStorage.setItem("bitchord_party_server", def);
+                            }}
+                          >
+                            Default
+                          </button>
+                        </div>
+
+                        <div class="chip-row" style={{ "margin-top": "10px", "align-items": "center" }}>
+                          <Show
+                            when={!localHostStatus().running}
+                            fallback={
+                              <>
+                                <button
+                                  type="button"
+                                  class="pill-btn"
+                                  onClick={async () => {
+                                    setLocalHostStatus(await partyHostStop());
+                                  }}
+                                >
+                                  Stop Rust Host Server
+                                </button>
+                                <span class="secondary" style={{ "font-size": "12px" }}>
+                                  LAN: {localHostStatus().lanUrl}
+                                </span>
+                              </>
+                            }
+                          >
+                            <button
+                              type="button"
+                              class="pill-btn primary"
+                              onClick={async () => {
+                                setPartyMsg("");
+                                try {
+                                  const st = await partyHostStart(8765);
+                                  setLocalHostStatus(st);
+                                  if (st.url) {
+                                    setPartyServerUrl(st.url);
+                                    localStorage.setItem("bitchord_party_server", st.url);
+                                  }
+                                } catch (e) {
+                                  setPartyMsg(String(e));
+                                }
+                              }}
+                            >
+                              Start Local Rust Host Server (:8765)
+                            </button>
+                          </Show>
+                        </div>
+                      </div>
+
+                      <Show
+                        when={partyView()?.active && partyView()?.party}
+                        fallback={
+                          <div class="astra-card">
+                            <h3>Create or Join a Party</h3>
+                            <div style={{ display: "flex", "flex-direction": "column", gap: "10px", "margin-top": "10px" }}>
+                              <input
+                                type="text"
+                                class="addon-input"
+                                style={{ height: "38px" }}
+                                placeholder={`Your Display Name (default: ${ytAccountName() || "FungChord Listener"})`}
+                                value={partyDisplayName()}
+                                onInput={(e) => {
+                                  setPartyDisplayName(e.currentTarget.value);
+                                  localStorage.setItem("bitchord_party_name", e.currentTarget.value);
+                                }}
+                              />
+                              <div class="chip-row">
+                                <button
+                                  type="button"
+                                  class="pill-btn primary"
+                                  disabled={partyBusy()}
+                                  onClick={async () => {
+                                    setPartyBusy(true);
+                                    setPartyMsg("");
+                                    try {
+                                      const name =
+                                        partyDisplayName().trim() ||
+                                        ytAccountName() ||
+                                        "FungChord Listener";
+                                      const view = await partyCreate({
+                                        serverUrl: partyServerUrl(),
+                                        displayName: name,
+                                        userId: getPartyDeviceId(),
+                                        deviceId: getPartyDeviceId(),
+                                        avatarUrl: ytAccountAvatar(),
+                                      });
+                                      await applyIncomingPartyUpdate(view);
+                                      if (currentTrack()) {
+                                        const st = audioState();
+                                        void partyControl({
+                                          type: "control",
+                                          action: "setTrack",
+                                          track: {
+                                            videoId: currentTrack()!.videoId,
+                                            title: currentTrack()!.title,
+                                            artist: currentTrack()!.artist,
+                                            thumbnailUrl: currentTrack()!.thumbnailUrl ?? null,
+                                            durationMs: st.durationMs ?? 0,
+                                            fromAutoplay: false,
+                                          },
+                                          positionMs: st.positionMs ?? 0,
+                                          isPlaying: st.isPlaying && !st.isPaused,
+                                        }).catch(() => {});
+                                      }
+                                    } catch (e) {
+                                      setPartyMsg(String(e));
+                                    } finally {
+                                      setPartyBusy(false);
+                                    }
+                                  }}
+                                >
+                                  {partyBusy() ? "Connecting..." : "Create Party"}
+                                </button>
+                              </div>
+
+                              <div style={{ display: "flex", gap: "8px", "margin-top": "6px" }}>
+                                <input
+                                  type="text"
+                                  class="addon-input"
+                                  style={{ height: "38px", "text-transform": "uppercase", "letter-spacing": "0.14em" }}
+                                  maxLength={8}
+                                  placeholder="6-char Code (e.g. A7K9P2)"
+                                  value={partyJoinCode()}
+                                  onInput={(e) => setPartyJoinCode(e.currentTarget.value)}
+                                />
+                                <button
+                                  type="button"
+                                  class="pill-btn"
+                                  disabled={partyBusy() || partyJoinCode().trim().length < 6}
+                                  onClick={async () => {
+                                    setPartyBusy(true);
+                                    setPartyMsg("");
+                                    try {
+                                      const name =
+                                        partyDisplayName().trim() ||
+                                        ytAccountName() ||
+                                        "FungChord Listener";
+                                      const view = await partyJoin({
+                                        serverUrl: partyServerUrl(),
+                                        code: partyJoinCode(),
+                                        displayName: name,
+                                        userId: getPartyDeviceId(),
+                                        deviceId: getPartyDeviceId(),
+                                        avatarUrl: ytAccountAvatar(),
+                                      });
+                                      await applyIncomingPartyUpdate(view);
+                                    } catch (e) {
+                                      setPartyMsg(String(e));
+                                    } finally {
+                                      setPartyBusy(false);
+                                    }
+                                  }}
+                                >
+                                  Join
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        }
+                      >
+                        {(partySnap) => {
+                          const p = partySnap;
+                          const isHost = () => Boolean(partyView()!.you?.isHost);
+                          return (
+                            <>
+                              <div class="astra-card">
+                                <div class="kv-row">
+                                  <div>
+                                    <div style={{ "font-size": "12px", color: "var(--secondary)" }}>
+                                      LIVE PARTY CODE ({partyView()!.connected ? "Connected" : "Reconnecting"})
+                                    </div>
+                                    <div style={{ "font-size": "26px", "font-weight": 800, "letter-spacing": "0.12em" }}>
+                                      {p().code}
+                                    </div>
+                                  </div>
+                                  <div class="chip-row">
+                                    <button
+                                      type="button"
+                                      class="pill-btn"
+                                      onClick={() => {
+                                        void navigator.clipboard?.writeText(p().code);
+                                        setPartyMsg(`Copied code ${p().code}`);
+                                      }}
+                                    >
+                                      Copy Code
+                                    </button>
+                                    <button
+                                      type="button"
+                                      class="pill-btn"
+                                      onClick={async () => {
+                                        await partyLeave();
+                                        setPartyView(null);
+                                        setPartyMsg("Left the party.");
+                                      }}
+                                    >
+                                      Leave
+                                    </button>
+                                  </div>
+                                </div>
+
+                                <div class="kv-row">
+                                  <span>NTP Clock Sync</span>
+                                  <strong>
+                                    Offset {partyView()!.clock.offsetMs >= 0 ? "+" : ""}
+                                    {partyView()!.clock.offsetMs}ms · RTT{" "}
+                                    {partyView()!.clock.bestRttMs ?? "-"}ms
+                                  </strong>
+                                </div>
+
+                                <Show when={isHost()}>
+                                  <div class="kv-row">
+                                    <span>Host-only playback control</span>
+                                    <button
+                                      type="button"
+                                      role="switch"
+                                      aria-checked={p().hostOnlyControl}
+                                      classList={{ "settings-switch": true, on: p().hostOnlyControl }}
+                                      onClick={() => {
+                                        void partyControl({
+                                          type: "control",
+                                          action: "setHostOnlyControl",
+                                          enabled: !p().hostOnlyControl,
+                                        });
+                                      }}
+                                    />
+                                  </div>
+                                </Show>
+                              </div>
+
+                              <div class="settings-section-label">
+                                MEMBERS ({p().members.length}/{p().maxMembers})
+                              </div>
+                              <div class="settings-group-card">
+                                <For each={p().members}>
+                                  {(m) => (
+                                    <div class="settings-row" style={{ cursor: "default" }}>
+                                      <span class="settings-row-icon"><UserIcon size={16} /></span>
+                                      <div class="settings-row-text">
+                                        <div class="settings-row-title">
+                                          {m.displayName}
+                                          {m.id === partyView()!.you?.id ? " (You)" : ""}
+                                          {m.isHost ? " · Host" : ""}
+                                        </div>
+                                        <div class="settings-row-sub">
+                                          {m.connected ? "Online" : "Grace / reconnecting"}
+                                        </div>
+                                      </div>
+                                      <Show when={isHost() && m.id !== partyView()!.you?.id}>
+                                        <button
+                                          type="button"
+                                          class="pill-btn"
+                                          onClick={() =>
+                                            void partyControl({
+                                              type: "control",
+                                              action: "kick",
+                                              memberId: m.id,
+                                            })
+                                          }
+                                        >
+                                          Kick
+                                        </button>
+                                      </Show>
+                                    </div>
+                                  )}
+                                </For>
+                              </div>
+
+                              <Show when={partyView()!.activities.length > 0}>
+                                <div class="astra-card">
+                                  <h3>Activity</h3>
+                                  <div style={{ display: "flex", "flex-direction": "column", gap: "6px" }}>
+                                    <For each={partyView()!.activities.slice(0, 8)}>
+                                      {(act) => (
+                                        <div class="secondary" style={{ "font-size": "12.5px" }}>
+                                          <strong>{act.by}</strong> · {act.detail}
+                                        </div>
+                                      )}
+                                    </For>
+                                  </div>
+                                </div>
+                              </Show>
+                            </>
+                          );
+                        }}
+                      </Show>
+
+                      <Show when={partyMsg() || partyView()?.lastError}>
+                        <div class="addon-test-status">
+                          {partyMsg() || partyView()?.lastError}
+                        </div>
+                      </Show>
+                    </Show>
+
+                    <Show when={sec() === "Cross Control Settings"}>
+                      <div class="astra-card">
+                        <h3>Cross Control (LAN Remote)</h3>
+                        <p class="secondary" style={{ "margin-bottom": "12px" }}>
+                          Control FungChord Desktop over Wi-Fi from your phone browser or BitChord Android companion via native Rust Axum HTTP + WebSocket.
+                        </p>
+                        <div class="kv-row">
+                          <span>Remote Server Status</span>
+                          <strong>
+                            {crossStatus()?.running
+                              ? `Running on :${crossStatus()!.port} (${crossStatus()!.connectedClients} connected)`
+                              : "Stopped"}
+                          </strong>
+                        </div>
+                        <div class="kv-row">
+                          <span>Start automatically when app launches</span>
+                          <button
+                            type="button"
+                            classList={{ "settings-switch": true, on: crossAutoStart() }}
+                            onClick={() => {
+                              const next = !crossAutoStart();
+                              setCrossAutoStart(next);
+                              localStorage.setItem("bitchord_cross_autostart", next ? "1" : "0");
+                            }}
+                          />
+                        </div>
+                        <div style={{ display: "flex", gap: "8px", "margin-top": "10px", "align-items": "center" }}>
+                          <input
+                            type="number"
+                            class="addon-input"
+                            style={{ width: "120px", height: "38px" }}
+                            value={crossPortInput()}
+                            onInput={(e) => {
+                              setCrossPortInput(e.currentTarget.value);
+                              localStorage.setItem("bitchord_cross_port", e.currentTarget.value);
+                            }}
+                            placeholder="9753"
+                          />
+                          <Show
+                            when={crossStatus()?.running}
+                            fallback={
+                              <button
+                                type="button"
+                                class="pill-btn primary"
+                                disabled={crossBusy()}
+                                onClick={async () => {
+                                  setCrossBusy(true);
+                                  setCrossMsg("");
+                                  try {
+                                    const st = await crossControlStart(Number(crossPortInput()) || 9753);
+                                    setCrossStatus(st);
+                                    void pushCrossSnapshot();
+                                  } catch (e) {
+                                    setCrossMsg(String(e));
+                                  } finally {
+                                    setCrossBusy(false);
+                                  }
+                                }}
+                              >
+                                {crossBusy() ? "Starting..." : "Start Cross Control Server"}
+                              </button>
+                            }
+                          >
+                            <button
+                              type="button"
+                              class="pill-btn"
+                              disabled={crossBusy()}
+                              onClick={async () => {
+                                setCrossBusy(true);
+                                try {
+                                  const st = await crossControlStop();
+                                  setCrossStatus(st);
+                                } finally {
+                                  setCrossBusy(false);
+                                }
+                              }}
+                            >
+                              Stop Server
+                            </button>
+                          </Show>
+                        </div>
+                        <Show when={crossMsg() || crossStatus()?.lastError}>
+                          <p class="secondary" style={{ color: "#fca5a5", "margin-top": "8px" }}>
+                            {crossMsg() || crossStatus()?.lastError}
+                          </p>
+                        </Show>
+                        <Show when={crossStatus()?.running && (crossStatus()?.urls?.length ?? 0) > 0}>
+                          <div style={{ "margin-top": "12px", display: "flex", "flex-direction": "column", gap: "6px" }}>
+                            <div class="secondary" style={{ "font-size": "12px" }}>
+                              Open this URL on your phone (same Wi-Fi):
+                            </div>
+                            <For each={crossStatus()!.urls}>
+                              {(u) => (
+                                <div style={{ display: "flex", "align-items": "center", gap: "8px" }}>
+                                  <code style={{ padding: "6px 10px", background: "rgba(255,255,255,0.06)", "border-radius": "8px", "font-size": "12.5px" }}>
+                                    {u}
+                                  </code>
+                                  <button
+                                    type="button"
+                                    class="pill-btn"
+                                    onClick={() => {
+                                      void navigator.clipboard?.writeText(u);
+                                      setCrossMsg(`Copied ${u}`);
+                                    }}
+                                  >
+                                    Copy
+                                  </button>
+                                </div>
+                              )}
+                            </For>
+                          </div>
+                        </Show>
                       </div>
                     </Show>
 
@@ -4445,18 +8040,128 @@ export function App() {
                       <div class="astra-card about-fungchord-card">
                         <div style={{ display: "flex", "align-items": "center", gap: "14px", "margin-bottom": "12px" }}>
                           <FungChordLogoIcon size={44} />
-                          <div>
+                          <div style={{ flex: 1 }}>
                             <h3 style={{ margin: 0 }}>FungChord Desktop</h3>
                             <div class="secondary" style={{ "font-size": "12.5px" }}>
                               Version {engineStatus()?.version ?? "0.1.0"} · Rust + Tauri v2 + SolidJS
                             </div>
                           </div>
+                          <button
+                            type="button"
+                            class="pill-btn"
+                            onClick={() =>
+                              void openExternalUrl(
+                                updateInfo()?.releaseUrl ||
+                                  "https://github.com/dapaaa07/FungChord/releases"
+                              )
+                            }
+                          >
+                            Release Page
+                          </button>
                         </div>
                         <p class="secondary" style={{ "font-size": "13px", "line-height": 1.6, margin: 0 }}>
                           FungChord is a lightweight native Windows rewrite of the open-source{" "}
                           <strong>BitChord Desktop Revived</strong> project, engineered in Rust for
                           low memory usage, compact installer size, and native WASAPI audio.
                         </p>
+                      </div>
+
+                      <div class="astra-card">
+                        <div class="shelf-header">
+                          <h3>Software Updates (GitHub Releases)</h3>
+                          <button
+                            type="button"
+                            class="pill-btn primary"
+                            disabled={updateChecking() || updateInstalling()}
+                            onClick={() => void checkForUpdates(false)}
+                          >
+                            {updateChecking() ? "Checking..." : "Check for Updates"}
+                          </button>
+                        </div>
+
+                        <div class="kv-row">
+                          <span>Update notifications (notify when a new version is released)</span>
+                          <button
+                            type="button"
+                            classList={{ "settings-switch": true, on: updateNotifEnabled() }}
+                            onClick={() => {
+                              const next = !updateNotifEnabled();
+                              setUpdateNotifEnabled(next);
+                              localStorage.setItem("bitchord_update_notif", next ? "1" : "0");
+                            }}
+                          />
+                        </div>
+                        <div class="kv-row">
+                          <span>Auto-download &amp; install when update is found</span>
+                          <button
+                            type="button"
+                            classList={{ "settings-switch": true, on: autoInstallUpdates() }}
+                            onClick={() => {
+                              const next = !autoInstallUpdates();
+                              setAutoInstallUpdates(next);
+                              localStorage.setItem("bitchord_auto_install_updates", next ? "1" : "0");
+                            }}
+                          />
+                        </div>
+
+                        <Show when={updateInfo()}>
+                          {(info) => (
+                            <div style={{ "margin-top": "12px", "border-top": "1px solid var(--divider)", "padding-top": "10px" }}>
+                              <div class="kv-row">
+                                <span>Installed / Latest Release</span>
+                                <strong>
+                                  v{info().currentVersion} ·{" "}
+                                  {info().updateAvailable
+                                    ? `v${info().latestVersion} Available`
+                                    : info().releaseTitle}
+                                </strong>
+                              </div>
+                              <Show when={info().updateAvailable && info().releaseNotes}>
+                                <pre class="secondary" style={{ "white-space": "pre-wrap", "font-size": "12px", margin: "8px 0" }}>
+                                  {info().releaseNotes}
+                                </pre>
+                              </Show>
+                              <Show when={updateProgress()}>
+                                {(prog) => (
+                                  <div class="update-progress-wrap">
+                                    <div class="secondary" style={{ "font-size": "12px", "margin-bottom": "6px" }}>
+                                      {prog().message}
+                                    </div>
+                                    <div class="update-progress-track">
+                                      <div
+                                        class="update-progress-fill"
+                                        style={{ width: `${prog().percent}%` }}
+                                      />
+                                    </div>
+                                  </div>
+                                )}
+                              </Show>
+                              <Show when={info().updateAvailable && info().downloadUrl && !updateInstalling()}>
+                                <div style={{ display: "flex", gap: "8px", "margin-top": "10px" }}>
+                                  <button
+                                    type="button"
+                                    class="pill-btn primary"
+                                    onClick={() => void installAvailableUpdate(info())}
+                                  >
+                                    Download &amp; Install v{info().latestVersion}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    class="pill-btn"
+                                    onClick={() => void openExternalUrl(info().releaseUrl)}
+                                  >
+                                    View Release Notes
+                                  </button>
+                                </div>
+                              </Show>
+                            </div>
+                          )}
+                        </Show>
+                        <Show when={updateError()}>
+                          <p class="secondary" style={{ color: "#fca5a5", "margin-top": "8px" }}>
+                            {updateError()}
+                          </p>
+                        </Show>
                       </div>
                     </Show>
                   </div>
@@ -4490,6 +8195,16 @@ export function App() {
                     <QueueIcon size={14} /> Up Next
                   </button>
                 </div>
+                <Show when={sidePanelTab() === "lyrics"}>
+                  <button
+                    type="button"
+                    classList={{ "lyrics-mini-chip": true, active: osdLyricsOpen() }}
+                    onClick={() => void toggleOsdLyrics()}
+                    title="Toggle Always-on-Top Floating Desktop Lyrics"
+                  >
+                    Float OSD
+                  </button>
+                </Show>
               </div>
 
               <div class="sidepanel-body">
@@ -4527,6 +8242,7 @@ export function App() {
                         {(item, idx) => (
                           <div
                             class="track-row"
+                            onContextMenu={(e) => openTrackMenu(item, e)}
                             onClick={() => {
                               const rest = queue().slice(idx() + 1);
                               setQueue(rest);
@@ -4545,6 +8261,14 @@ export function App() {
                               <div class="row-sub">{item.artist}</div>
                             </div>
                             <span class="row-duration">{item.duration ?? ""}</span>
+                            <button
+                              type="button"
+                              class="row-icon-btn"
+                              title="Track Options"
+                              onClick={(e) => openTrackMenu(item, e)}
+                            >
+                              <MoreDotsIcon size={14} />
+                            </button>
                           </div>
                         )}
                       </For>
@@ -4568,7 +8292,13 @@ export function App() {
 
         {/* Floating Apple Music Bottom Dock */}
         <div class="floating-dock-anchor">
-          <footer class="floating-player-dock">
+          <footer
+            class="floating-player-dock"
+            onContextMenu={(e) => {
+              const cur = currentTrack();
+              if (cur) openTrackMenu(cur, e);
+            }}
+          >
             <div class="dock-left">
               <button
                 type="button"
@@ -4585,8 +8315,20 @@ export function App() {
                 />
               </button>
               <div class="dock-meta">
-                <div class="dock-title">
-                  {currentTrack()?.title ?? "Not Playing"}
+                <div class="dock-title-row">
+                  <div class="dock-title">
+                    {currentTrack()?.title ?? "Not Playing"}
+                  </div>
+                  <Show when={currentTrack()}>
+                    <button
+                      type="button"
+                      class="dock-icon-btn dock-more-btn"
+                      title="Track Options"
+                      onClick={(e) => currentTrack() && openTrackMenu(currentTrack()!, e)}
+                    >
+                      <MoreDotsIcon size={14} />
+                    </button>
+                  </Show>
                 </div>
                 <div class="dock-sub">
                   {resolvingTrack()
@@ -4656,6 +8398,21 @@ export function App() {
                 value={dsp().volume}
                 onInput={(e) => void applyDsp({ volume: Number(e.currentTarget.value) })}
               />
+              <Show when={currentTrack() && currentTrack()!.videoId && !currentTrack()!.videoId.startsWith("local:")}>
+                <button
+                  type="button"
+                  class="dock-icon-btn"
+                  disabled={downloadingVideoId() === currentTrack()!.videoId}
+                  onClick={() => void handleDownloadTrack(currentTrack()!)}
+                  title={
+                    downloadingVideoId() === currentTrack()!.videoId
+                      ? "Downloading..."
+                      : "Download Track to Configured Folder"
+                  }
+                >
+                  <DownloadIcon size={15} />
+                </button>
+              </Show>
               <button
                 type="button"
                 classList={{
@@ -4667,6 +8424,19 @@ export function App() {
               >
                 <LyricsIcon size={15} />
               </button>
+              <Show when={sleepTimerMode() !== "off"}>
+                <button
+                  type="button"
+                  class="lyrics-mini-chip active"
+                  onClick={() => {
+                    navigate("settings");
+                    setSettingsSection("Playback");
+                  }}
+                  title="Sleep Timer Active — click to manage"
+                >
+                  {sleepRemainingLabel() || "Sleep"}
+                </button>
+              </Show>
               <button
                 type="button"
                 classList={{
@@ -4757,6 +8527,274 @@ export function App() {
         onClose={() => setImportPlaylistOpen(false)}
         onImportByQuery={(name, q) => void importPlaylistByQuery(name, q)}
       />
+
+      {/* Add Music Source Addon Modal */}
+      <Show when={addSourceModalOpen()}>
+        <div
+          class="modal-backdrop"
+          onClick={() => !addonTesting() && setAddSourceModalOpen(false)}
+        >
+          <div class="addon-modal-card" onClick={(e) => e.stopPropagation()}>
+            <h3 class="addon-modal-title">Add a source</h3>
+            <input
+              type="text"
+              class="addon-input"
+              value={addonUrlInput()}
+              onInput={(e) => {
+                setAddonUrlInput(e.currentTarget.value);
+                setAddonTestResult(null);
+              }}
+              placeholder="Addon URL"
+              autofocus
+            />
+            <p class="addon-modal-desc">
+              An addon server — FungChord asks it over plain HTTP and runs no code from it. A compatible module index also works and is stored as one.
+            </p>
+            <input
+              type="text"
+              class="addon-input"
+              value={addonNameInput()}
+              onInput={(e) => setAddonNameInput(e.currentTarget.value)}
+              placeholder="Name (optional)"
+            />
+            <Show when={addonTestResult()}>
+              {(res) => (
+                <div classList={{ "addon-test-status": true, ok: res().ok, err: !res().ok }}>
+                  {res().message}
+                </div>
+              )}
+            </Show>
+            <div class="addon-modal-actions">
+              <button
+                type="button"
+                class="addon-text-btn muted"
+                disabled={addonTesting()}
+                onClick={() => setAddSourceModalOpen(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                class="addon-text-btn"
+                disabled={addonTesting() || !addonUrlInput().trim()}
+                onClick={() => void handleTestAddonUrl()}
+              >
+                {addonTesting() ? "Testing..." : "Test"}
+              </button>
+              <button
+                type="button"
+                class="addon-text-btn"
+                disabled={addonTesting() || !addonUrlInput().trim()}
+                onClick={() => void handleSaveAddonSource()}
+              >
+                Save
+              </button>
+            </div>
+          </div>
+        </div>
+      </Show>
+
+      {/* Add Custom Lyrics Provider Modal */}
+      <Show when={addLyricsProvOpen()}>
+        <div
+          class="modal-backdrop"
+          onClick={() => !lyricsProvTesting() && setAddLyricsProvOpen(false)}
+        >
+          <div class="addon-modal-card" onClick={(e) => e.stopPropagation()}>
+            <h3 class="addon-modal-title">Add lyrics provider</h3>
+            <input
+              type="text"
+              class="addon-input"
+              value={lyricsProvNameInput()}
+              onInput={(e) => setLyricsProvNameInput(e.currentTarget.value)}
+              placeholder="Provider Name (e.g. My Lyrics Mirror)"
+              autofocus
+            />
+            <input
+              type="text"
+              class="addon-input"
+              value={lyricsProvUrlInput()}
+              onInput={(e) => {
+                setLyricsProvUrlInput(e.currentTarget.value);
+                setLyricsProvTestResult(null);
+              }}
+              placeholder="https://example.com/lyrics?title={title}&artist={artist}"
+            />
+            <p class="addon-modal-desc">
+              Supports {"{title}"}, {"{artist}"}, and {"{duration}"} placeholders (or auto query parameters) returning TTML, LRC, JSON, or plain text.
+            </p>
+            <Show when={lyricsProvTestResult()}>
+              {(res) => (
+                <div classList={{ "addon-test-status": true, ok: res().ok, err: !res().ok }}>
+                  {res().message}
+                </div>
+              )}
+            </Show>
+            <div class="addon-modal-actions">
+              <button
+                type="button"
+                class="addon-text-btn muted"
+                disabled={lyricsProvTesting()}
+                onClick={() => setAddLyricsProvOpen(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                class="addon-text-btn"
+                disabled={lyricsProvTesting() || !lyricsProvUrlInput().trim()}
+                onClick={() => void handleTestLyricsProvider()}
+              >
+                {lyricsProvTesting() ? "Testing..." : "Test"}
+              </button>
+              <button
+                type="button"
+                class="addon-text-btn"
+                disabled={lyricsProvTesting() || !lyricsProvUrlInput().trim()}
+                onClick={handleSaveLyricsProvider}
+              >
+                Save
+              </button>
+            </div>
+          </div>
+        </div>
+      </Show>
+
+      {/* Liquid Glass Track Context Menu (Right-click / 3-dots) & Song Info Modal */}
+      <TrackContextMenu
+        menu={trackContextMenu()}
+        liked={Boolean(
+          trackContextMenu()?.track.videoId &&
+            likedTrackIds().includes(trackContextMenu()!.track.videoId)
+        )}
+        disliked={Boolean(
+          trackContextMenu()?.track.videoId &&
+            dislikedTrackIds().includes(trackContextMenu()!.track.videoId)
+        )}
+        playlists={playlists()}
+        onClose={() => setTrackContextMenu(null)}
+        onLike={toggleLikeTrack}
+        onDislike={toggleDislikeTrack}
+        onShare={(t) => void shareTrackLink(t)}
+        onAddToPlaylist={(plId, t) => {
+          addTrackToPlaylist(plId, t);
+          showActionToast("Added to playlist");
+        }}
+        onCreatePlaylistWithTrack={(name, t) => {
+          createPlaylist(name, [t]);
+          showActionToast(`Created "${name}" & added song`);
+        }}
+        onStartRadio={(t) => void startTrackRadio(t)}
+        onPlayNext={playNextTrackInQueue}
+        onAddToQueue={(t) => {
+          addToQueue(t);
+          showActionToast("Added to queue");
+        }}
+        onDownload={(t) => {
+          void handleDownloadTrack(t);
+          showActionToast(`Downloading "${t.title}"...`);
+        }}
+        onSongInfo={setSongInfoTrack}
+      />
+
+      <SongInfoModal
+        track={songInfoTrack()}
+        currentTrackId={currentTrack()?.videoId}
+        audioState={audioState()}
+        resolvedPlayback={resolvedPlayback()}
+        onClose={() => setSongInfoTrack(null)}
+        onShare={(t) => void shareTrackLink(t)}
+        onDownload={(t) => void handleDownloadTrack(t)}
+      />
+
+      <Show when={actionToast()}>
+        <div class="action-toast">{actionToast()}</div>
+      </Show>
+
+      {/* Auto-Updater Notification Banner (controlled by updateNotifEnabled, ON by default) */}
+      <Show
+        when={
+          updateNotifEnabled() &&
+          !updateBannerDismissed() &&
+          updateInfo()?.updateAvailable
+        }
+      >
+        {(info) => (
+          <div class="update-toast-card" role="status" aria-live="polite">
+            <div class="update-toast-head">
+              <div>
+                <div class="update-toast-title">
+                  Update Available: FungChord v{updateInfo()!.latestVersion}
+                </div>
+                <div class="update-toast-sub">
+                  {updateInfo()!.releaseTitle}
+                  {updateInfo()!.assetSizeBytes
+                    ? ` · ${(updateInfo()!.assetSizeBytes! / (1024 * 1024)).toFixed(1)} MB`
+                    : ""}
+                </div>
+              </div>
+              <button
+                type="button"
+                class="update-toast-close"
+                title="Dismiss"
+                onClick={() => setUpdateBannerDismissed(true)}
+              >
+                Later
+              </button>
+            </div>
+
+            <Show when={updateProgress()}>
+              {(prog) => (
+                <div class="update-progress-wrap">
+                  <div class="update-toast-sub" style={{ "margin-bottom": "5px" }}>
+                    {prog().message}
+                  </div>
+                  <div class="update-progress-track">
+                    <div
+                      class="update-progress-fill"
+                      style={{ width: `${prog().percent}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+            </Show>
+
+            <Show when={updateError()}>
+              <div class="update-toast-err">{updateError()}</div>
+            </Show>
+
+            <div class="update-toast-actions">
+              <Show when={updateInfo()?.downloadUrl && !updateInstalling()}>
+                <button
+                  type="button"
+                  class="pill-btn primary"
+                  onClick={() => void installAvailableUpdate(updateInfo())}
+                >
+                  Download &amp; Install
+                </button>
+              </Show>
+              <button
+                type="button"
+                class="pill-btn"
+                onClick={() => void openExternalUrl(updateInfo()!.releaseUrl)}
+              >
+                Release Page
+              </button>
+              <button
+                type="button"
+                class="update-mute-link"
+                onClick={() => {
+                  setUpdateNotifEnabled(false);
+                  localStorage.setItem("bitchord_update_notif", "0");
+                  setUpdateBannerDismissed(true);
+                }}
+              >
+                Turn off notifications
+              </button>
+            </div>
+          </div>
+        )}
+      </Show>
     </div>
   );
 }

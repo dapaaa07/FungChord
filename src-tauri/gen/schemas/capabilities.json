@@ -1,1 +1,1 @@
-{"default":{"identifier":"default","description":"Default capabilities for BitChord main window","local":true,"windows":["main"],"permissions":["core:default"]}}
+{"default":{"identifier":"default","description":"Default capabilities for FungChord main and OSD lyrics windows","local":true,"windows":["main","osd-lyrics"],"permissions":["core:default"]}}

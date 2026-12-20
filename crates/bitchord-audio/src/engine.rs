@@ -369,6 +369,7 @@ impl Drop for OutputSinkHandle {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 struct OpenedOutput {
     #[allow(dead_code)]
     sink: OutputSinkHandle,
@@ -380,6 +381,7 @@ struct OpenedOutput {
     fallback_reason: Option<String>,
 }
 
+#[cfg(not(target_os = "android"))]
 fn open_audio_output(
     requested_mode: AudioOutputMode,
     selected_device: Option<&str>,
@@ -420,6 +422,7 @@ fn open_audio_output(
     Ok(opened)
 }
 
+#[cfg(not(target_os = "android"))]
 fn open_cpal_shared(
     selected_device: Option<&str>,
     mut consumer: ringbuf::HeapCons<f32>,

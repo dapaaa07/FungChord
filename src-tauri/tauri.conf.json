@@ -29,6 +29,10 @@
   "bundle": {
     "active": true,
     "targets": ["nsis", "msi"],
+    "category": "Music",
+    "license": "GPL-3.0-only",
+    "licenseFile": "../LICENSE",
+    "copyright": "FungChord Contributors · Derived from BitChord (GNU GPL v3.0)",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

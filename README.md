@@ -1,8 +1,8 @@
 <div align="center">
 
-# FungChord Desktop
+# FungChord
 
-**High-performance native Windows desktop client for YouTube Music & Hi-Fi audio — rewritten from scratch in Rust + Tauri v2 + SolidJS.**
+**High-performance YouTube Music & Hi-Fi audio client for Windows & Android — rewritten from scratch in Rust + Tauri v2 + SolidJS under GNU GPL v3.0.**
 
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64%20%7C%20Android%20arm64-09090b?style=flat-square)](https://github.com/dapaaa07/FungChord/releases)
 [![Installer Size](https://img.shields.io/badge/installer-5.07%20MiB%20(.exe)%20%7C%20APK-facc15?style=flat-square)](https://github.com/dapaaa07/FungChord/releases)
@@ -15,9 +15,11 @@
 
 ---
 
-## Overview
+## About & Overview
 
-**FungChord** is a ground-up native Rust rewrite inspired by [BitChord Desktop Revived](https://github.com/Bntagaaa/BitChord-Desktop-Revived) and upstream [BitChord](https://github.com/kushagrasinghx/BitChord). It preserves BitChord's signature Apple Music-inspired *Visual Astra* Liquid Glass interface while replacing the heavy JVM / Compose Desktop stack with a lightweight Rust core, native Windows WASAPI audio pipeline, and fine-grained SolidJS UI.
+**FungChord** is a ground-up native Rust rewrite derived from and inspired by open-source **[BitChord Desktop Revived](https://github.com/Bntagaaa/BitChord-Desktop-Revived)** and upstream **[BitChord](https://github.com/kushagrasinghx/BitChord)** (both licensed under **GNU GPL v3.0**). It preserves BitChord's signature Apple Music-inspired *Visual Astra* Liquid Glass interface while replacing the heavy JVM / Compose Desktop stack with a lightweight Rust core, native Windows WASAPI audio pipeline, Android `MediaSession` runtime, and fine-grained SolidJS UI.
+
+Because FungChord is a derivative work of BitChord, the entire project retains and is distributed under the **GNU General Public License v3.0 (`GPL-3.0-only`)**.
 
 The result is a sub-10 MB binary (`~5 MiB` Windows setup installer), ~185 ms cold window launch, and dramatic reductions in memory overhead — complete with **Potato Mode (MVP)** for low-end PCs and laptops.
 
@@ -140,7 +142,9 @@ Generated installers will be written to:
 
 ---
 
-## Credits & License
+## About, Credits & License (GNU GPL v3.0)
 
-- Built upon the design and open-source inspiration of [BitChord Desktop Revived](https://github.com/Bntagaaa/BitChord-Desktop-Revived) and [BitChord](https://github.com/kushagrasinghx/BitChord).
-- Licensed under the **GNU General Public License v3.0 (`GPL-3.0-only`)**.
+- **Origin & Lineage**: FungChord is a Rust + Tauri v2 + SolidJS rewrite and derivative of **[BitChord Desktop Revived](https://github.com/Bntagaaa/BitChord-Desktop-Revived)** and original **[BitChord](https://github.com/kushagrasinghx/BitChord)**.
+- **License**: Distributed under the **GNU General Public License v3.0 (`GPL-3.0-only`)** — see the full license text in [`LICENSE`](LICENSE).
+- **Copyleft Notice**: In accordance with GNU GPL v3.0, FungChord remains free and open-source software; anyone redistributing or modifying FungChord must preserve copyright/origin notices and release derivative works under the same GPL-3.0 license without additional restrictions.
+- **Core Open-Source Stack**: Rust, Tauri v2, SolidJS, Symphonia, WASAPI / `cpal`, `rquickjs` (`yt-dlp/ejs`), `axum`, and `tokio`.

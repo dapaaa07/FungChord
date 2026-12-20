@@ -4371,6 +4371,76 @@ input[type="search"] {
   opacity: 1;
 }
 
+/* About FungChord & GPL-3.0 License Cards */
+.about-fungchord-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.about-hero-top {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.about-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.about-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  background: rgba(255, 255, 255, 0.09);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.about-badge.brand {
+  background: #facc15;
+  color: #09090b;
+  border-color: rgba(250, 204, 21, 0.85);
+}
+
+:root[data-theme="light"] .about-badge:not(.brand) {
+  background: rgba(0, 0, 0, 0.06);
+  border-color: rgba(0, 0, 0, 0.1);
+}
+
+.about-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.about-license-box {
+  margin-top: 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.24);
+  border: 1px solid var(--divider);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+:root[data-theme="light"] .about-license-box {
+  background: rgba(0, 0, 0, 0.04);
+}
+
 /* Mobile / Android Responsive Layout (Apple Music Mobile Style) */
 .mobile-bottom-nav {
   display: none;

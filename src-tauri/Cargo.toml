@@ -3,7 +3,8 @@ name = "bitchord-desktop"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "BitChord Desktop rewritten in Rust + Tauri v2 + SolidJS"
+repository.workspace = true
+description = "FungChord — BitChord Desktop & Android rewritten in Rust + Tauri v2 + SolidJS (GPL-3.0-only)"
 
 [lib]
 name = "bitchord_desktop_lib"

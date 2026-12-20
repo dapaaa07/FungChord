@@ -134,6 +134,7 @@ import {
   downloadsSaveTrack,
   fetchArtworkDataUrl,
   getEngineStatus,
+  isAndroidRuntime,
   listAudioDevices,
   lyricsGet,
   lyricsTestProvider,
@@ -596,6 +597,7 @@ export function App() {
   const [updateProgress, setUpdateProgress] = createSignal<UpdateProgressEvent | null>(null);
   const [updateError, setUpdateError] = createSignal("");
   const [updateBannerDismissed, setUpdateBannerDismissed] = createSignal(false);
+  const [showGplNotice, setShowGplNotice] = createSignal(false);
   const [trackContextMenu, setTrackContextMenu] =
     createSignal<TrackContextMenuState | null>(null);
   const [songInfoTrack, setSongInfoTrack] = createSignal<SearchTrackResult | null>(null);
@@ -5906,7 +5908,7 @@ export function App() {
                           </button>
                         </Show>
 
-                        <Show when={matches("About FungChord BitChord Rust")}>
+                        <Show when={matches("About FungChord BitChord Rust GPL License Credits")}>
                           <button
                             type="button"
                             class="settings-row"
@@ -5915,7 +5917,13 @@ export function App() {
                             <span class="settings-row-icon"><InfoCircleIcon size={17} /></span>
                             <div class="settings-row-text">
                               <div class="settings-row-title">About FungChord</div>
+                              <div class="settings-row-sub">
+                                Version, BitChord heritage &amp; GNU GPL-3.0 license
+                              </div>
                             </div>
+                            <span class="settings-row-value">
+                              v{engineStatus()?.version ?? "0.1.1"}
+                            </span>
                             <ChevronRightIcon size={15} class="settings-chevron" />
                           </button>
                         </Show>
@@ -8088,17 +8096,39 @@ export function App() {
 
                     <Show when={sec() === "About FungChord"}>
                       <div class="astra-card about-fungchord-card">
-                        <div style={{ display: "flex", "align-items": "center", gap: "14px", "margin-bottom": "12px" }}>
-                          <FungChordLogoIcon size={44} />
-                          <div style={{ flex: 1 }}>
-                            <h3 style={{ margin: 0 }}>FungChord Desktop</h3>
-                            <div class="secondary" style={{ "font-size": "12.5px" }}>
-                              Version {engineStatus()?.version ?? "0.1.0"} · Rust + Tauri v2 + SolidJS
+                        <div class="about-hero-top">
+                          <FungChordLogoIcon size={52} />
+                          <div style={{ flex: 1, "min-width": "180px" }}>
+                            <h3 style={{ margin: 0, "font-size": "20px" }}>FungChord</h3>
+                            <div class="secondary" style={{ "font-size": "12.5px", "margin-top": "2px" }}>
+                              {isAndroidRuntime()
+                                ? "Android ARM64 · Rust + Tauri v2 + SolidJS"
+                                : "Windows Desktop · Rust + Tauri v2 + SolidJS"}
+                            </div>
+                            <div class="about-badges">
+                              <span class="about-badge brand">
+                                v{engineStatus()?.version ?? "0.1.1"}
+                              </span>
+                              <span class="about-badge">GNU GPL-3.0-only</span>
+                              <span class="about-badge">Rust Native Core</span>
                             </div>
                           </div>
+                        </div>
+
+                        <p class="secondary" style={{ "font-size": "13px", "line-height": 1.6, margin: 0 }}>
+                          <strong>FungChord</strong> adalah penulisan ulang penuh berbasis{" "}
+                          <strong>Rust + Tauri v2 + SolidJS</strong> yang merupakan turunan dari proyek
+                          open-source <strong>BitChord Desktop Revived</strong> dan{" "}
+                          <strong>BitChord Original</strong> (berlisensi <strong>GNU GPL v3.0</strong>).
+                          Dirancang agar tetap mempertahankan antarmuka <em>Visual Astra</em> ala Apple Music
+                          dengan ukuran installer ringkas, penggunaan RAM rendah, mode{" "}
+                          <strong>Potato Mode</strong>, serta audio WASAPI / Mobile MediaSession.
+                        </p>
+
+                        <div class="about-actions">
                           <button
                             type="button"
-                            class="pill-btn"
+                            class="pill-btn primary"
                             onClick={() =>
                               void openExternalUrl(
                                 updateInfo()?.releaseUrl ||
@@ -8108,13 +8138,151 @@ export function App() {
                           >
                             Release Page
                           </button>
+                          <button
+                            type="button"
+                            class="pill-btn"
+                            onClick={() =>
+                              void openExternalUrl("https://github.com/dapaaa07/FungChord")
+                            }
+                          >
+                            GitHub Repository
+                          </button>
+                          <button
+                            type="button"
+                            class="pill-btn"
+                            onClick={() =>
+                              void openExternalUrl(
+                                "https://github.com/dapaaa07/FungChord/blob/main/LICENSE"
+                              )
+                            }
+                          >
+                            LICENSE (GPL-3.0)
+                          </button>
                         </div>
-                        <p class="secondary" style={{ "font-size": "13px", "line-height": 1.6, margin: 0 }}>
-                          FungChord is a lightweight native Windows rewrite of the open-source{" "}
-                          <strong>BitChord Desktop Revived</strong> project, engineered in Rust for
-                          low memory usage, compact installer size, and native WASAPI audio.
-                        </p>
                       </div>
+
+                      <div class="settings-section-label">HERITAGE &amp; OPEN-SOURCE CREDITS</div>
+                      <div class="settings-group-card">
+                        <button
+                          type="button"
+                          class="settings-row"
+                          onClick={() =>
+                            void openExternalUrl("https://github.com/kushagrasinghx/BitChord")
+                          }
+                        >
+                          <span class="settings-row-icon"><InfoCircleIcon size={17} /></span>
+                          <div class="settings-row-text">
+                            <div class="settings-row-title">Original Upstream: BitChord</div>
+                            <div class="settings-row-sub">
+                              by kushagrasinghx · Licensed under GNU General Public License v3.0
+                            </div>
+                          </div>
+                          <span class="settings-row-value">GitHub</span>
+                          <ChevronRightIcon size={15} class="settings-chevron" />
+                        </button>
+
+                        <button
+                          type="button"
+                          class="settings-row"
+                          onClick={() =>
+                            void openExternalUrl(
+                              "https://github.com/Bntagaaa/BitChord-Desktop-Revived"
+                            )
+                          }
+                        >
+                          <span class="settings-row-icon"><InfoCircleIcon size={17} /></span>
+                          <div class="settings-row-text">
+                            <div class="settings-row-title">Desktop Inspiration: BitChord Desktop Revived</div>
+                            <div class="settings-row-sub">
+                              by Bntagaaa · Community Windows fork (GPL-3.0)
+                            </div>
+                          </div>
+                          <span class="settings-row-value">GitHub</span>
+                          <ChevronRightIcon size={15} class="settings-chevron" />
+                        </button>
+
+                        <div class="settings-row" style={{ cursor: "default" }}>
+                          <span class="settings-row-icon"><SlidersIcon size={17} /></span>
+                          <div class="settings-row-text">
+                            <div class="settings-row-title">Architecture &amp; Audio Engine</div>
+                            <div class="settings-row-sub">
+                              Symphonia + WASAPI / cpal (Windows) · StreamProxy + MediaSession (Android)
+                            </div>
+                          </div>
+                          <span class="settings-row-value">Rust 2024</span>
+                        </div>
+                      </div>
+
+                      <div class="settings-section-label">LICENSE (GNU GPL v3.0)</div>
+                      <div class="astra-card">
+                        <div class="shelf-header" style={{ "margin-bottom": "8px" }}>
+                          <div>
+                            <h3 style={{ margin: 0 }}>GNU General Public License v3.0</h3>
+                            <div class="secondary" style={{ "font-size": "12px", "margin-top": "2px" }}>
+                              SPDX Identifier: GPL-3.0-only · Copyleft Derivative License
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            class="pill-btn"
+                            onClick={() => setShowGplNotice((v) => !v)}
+                          >
+                            {showGplNotice() ? "Hide Notice" : "Read Notice"}
+                          </button>
+                        </div>
+
+                        <p class="secondary" style={{ "font-size": "12.5px", "line-height": 1.6, margin: 0 }}>
+                          Karena FungChord merupakan proyek turunan dan rewrite dari{" "}
+                          <strong>BitChord</strong>, perangkat lunak ini didistribusikan secara bebas
+                          di bawah ketentuan <strong>GNU General Public License v3.0</strong>. Setiap
+                          distribusi ulang atau modifikasi harus tetap menyertakan sumber terbuka,
+                          atribusi asal proyek, dan menggunakan lisensi GPL-3.0 yang sama tanpa
+                          garansi (<em>WITHOUT ANY WARRANTY</em>).
+                        </p>
+
+                        <div class="about-actions" style={{ "margin-top": "10px" }}>
+                          <button
+                            type="button"
+                            class="pill-btn"
+                            onClick={() =>
+                              void openExternalUrl("https://www.gnu.org/licenses/gpl-3.0.html")
+                            }
+                          >
+                            gnu.org/licenses/gpl-3.0
+                          </button>
+                          <button
+                            type="button"
+                            class="pill-btn"
+                            onClick={() =>
+                              void openExternalUrl(
+                                "https://github.com/dapaaa07/FungChord/blob/main/LICENSE"
+                              )
+                            }
+                          >
+                            Full LICENSE File
+                          </button>
+                        </div>
+
+                        <Show when={showGplNotice()}>
+                          <pre class="about-license-box">{`FungChord — Open-Source Music Client (Derived from BitChord)
+Copyright (C) FungChord Contributors
+Original BitChord Copyright (C) Kushagra Singh & BitChord Contributors
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU General Public License for more details.
+
+Full text: https://github.com/dapaaa07/FungChord/blob/main/LICENSE`}</pre>
+                        </Show>
+                      </div>
+
+                      <div class="settings-section-label">SOFTWARE UPDATES</div>
 
                       <div class="astra-card">
                         <div class="shelf-header">

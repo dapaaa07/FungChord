@@ -82,6 +82,7 @@ struct YtResolvedPlayback {
     proxied_audio_url: Option<String>,
     proxied_video_url: Option<String>,
     resolved_source: Option<SourceResolutionMeta>,
+    cached_file_path: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -992,6 +993,185 @@ fn sanitize_filename_part(raw: &str) -> String {
     cleaned.trim().trim_end_matches('.').to_string()
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SongCacheStats {
+    cache_dir: String,
+    file_count: usize,
+    used_bytes: u64,
+}
+
+fn song_cache_dir_path() -> PathBuf {
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        return PathBuf::from(local).join("FungChord").join("SongCache");
+    }
+    if let Ok(home) = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")) {
+        return PathBuf::from(home).join(".fungchord").join("SongCache");
+    }
+    PathBuf::from("FungChord-SongCache")
+}
+
+fn collect_cache_entries(dir: &PathBuf) -> Vec<(PathBuf, u64, std::time::SystemTime)> {
+    let mut entries = Vec::new();
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return entries;
+    };
+    for ent in rd.flatten() {
+        let p = ent.path();
+        if !p.is_file() {
+            continue;
+        }
+        if p.extension().and_then(|e| e.to_str()) == Some("part") {
+            let _ = std::fs::remove_file(&p);
+            continue;
+        }
+        let Ok(meta) = ent.metadata() else {
+            continue;
+        };
+        let modified = meta
+            .modified()
+            .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+        entries.push((p, meta.len(), modified));
+    }
+    entries
+}
+
+fn enforce_song_cache_limit_sync(limit_mb: u64) -> SongCacheStats {
+    let dir = song_cache_dir_path();
+    let _ = std::fs::create_dir_all(&dir);
+    let mut items = collect_cache_entries(&dir);
+    if limit_mb == 0 {
+        for (p, _, _) in &items {
+            let _ = std::fs::remove_file(p);
+        }
+        return SongCacheStats {
+            cache_dir: dir.to_string_lossy().to_string(),
+            file_count: 0,
+            used_bytes: 0,
+        };
+    }
+
+    let mut total_bytes: u64 = items.iter().map(|(_, s, _)| *s).sum();
+    // Treat >= 1_000_000 MB as Unlimited
+    if limit_mb < 1_000_000 {
+        let max_bytes = limit_mb.saturating_mul(1024 * 1024);
+        if total_bytes > max_bytes {
+            items.sort_by_key(|(_, _, modified)| *modified);
+            for (p, sz, _) in items {
+                if total_bytes <= max_bytes {
+                    break;
+                }
+                if std::fs::remove_file(&p).is_ok() {
+                    total_bytes = total_bytes.saturating_sub(sz);
+                }
+            }
+        }
+    }
+
+    let remaining = collect_cache_entries(&dir);
+    let used_bytes: u64 = remaining.iter().map(|(_, s, _)| *s).sum();
+    SongCacheStats {
+        cache_dir: dir.to_string_lossy().to_string(),
+        file_count: remaining.len(),
+        used_bytes,
+    }
+}
+
+fn find_cached_song_file(video_id: &str) -> Option<PathBuf> {
+    let clean_id = sanitize_filename_part(video_id);
+    if clean_id.is_empty() {
+        return None;
+    }
+    let dir = song_cache_dir_path();
+    for ext in ["flac", "m4a", "mp3", "opus", "ogg", "wav"] {
+        let candidate = dir.join(format!("{clean_id}.{ext}"));
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+fn spawn_song_cache_fill(
+    innertube: Arc<InnerTubeClient>,
+    proxied_url: String,
+    video_id: String,
+    codec: String,
+    limit_mb: u64,
+) {
+    if limit_mb == 0 || video_id.trim().is_empty() {
+        return;
+    }
+    let clean_id = sanitize_filename_part(&video_id);
+    if clean_id.is_empty() {
+        return;
+    }
+    let ext = match codec.to_ascii_lowercase().as_str() {
+        "flac" => "flac",
+        "wav" => "wav",
+        "mp3" => "mp3",
+        "ogg" | "vorbis" => "ogg",
+        "opus" => "opus",
+        _ => "m4a",
+    };
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let dir = song_cache_dir_path();
+        if std::fs::create_dir_all(&dir).is_err() {
+            return;
+        }
+        let target = dir.join(format!("{clean_id}.{ext}"));
+        if target.is_file() {
+            return;
+        }
+        let part = dir.join(format!("{clean_id}.{ext}.part"));
+        let Ok(resp) = innertube
+            .http_client()
+            .get(&proxied_url)
+            .timeout(Duration::from_secs(90))
+            .send()
+            .await
+        else {
+            return;
+        };
+        if !resp.status().is_success() {
+            return;
+        }
+        let Ok(bytes) = resp.bytes().await else {
+            return;
+        };
+        if bytes.is_empty() {
+            return;
+        }
+        if std::fs::write(&part, &bytes).is_ok() {
+            let _ = std::fs::rename(&part, &target);
+            enforce_song_cache_limit_sync(limit_mb);
+        }
+    });
+}
+
+#[tauri::command]
+fn storage_get_song_cache_stats() -> SongCacheStats {
+    let dir = song_cache_dir_path();
+    let items = collect_cache_entries(&dir);
+    let used_bytes = items.iter().map(|(_, s, _)| *s).sum();
+    SongCacheStats {
+        cache_dir: dir.to_string_lossy().to_string(),
+        file_count: items.len(),
+        used_bytes,
+    }
+}
+
+#[tauri::command]
+fn storage_enforce_cache_limit(limit_mb: u64) -> SongCacheStats {
+    enforce_song_cache_limit_sync(limit_mb)
+}
+
+#[tauri::command]
+fn storage_clear_song_cache() -> SongCacheStats {
+    enforce_song_cache_limit_sync(0)
+}
+
 #[tauri::command]
 fn downloads_default_dir() -> Result<String, String> {
     let path = default_downloads_path();
@@ -1168,6 +1348,7 @@ async fn downloads_save_track(
         addons,
         Some(false),
         Some(false),
+        Some(0),
     )
     .await?;
 
@@ -1308,9 +1489,16 @@ async fn yt_resolve_and_proxy(
     addons: Option<Vec<AddonSourceConfig>>,
     spatial_enabled: Option<bool>,
     potato_mode: Option<bool>,
+    cache_limit_mb: Option<u64>,
 ) -> Result<YtResolvedPlayback, String> {
     let potato = potato_mode.unwrap_or(false);
+    let effective_cache_limit_mb = if potato {
+        0
+    } else {
+        cache_limit_mb.unwrap_or(512)
+    };
     let _ = state.stream_proxy.trim_old(if potato { 1 } else { 12 }).await;
+
     let quality_tier = quality.unwrap_or(AudioQuality::Lossless);
     let saavn_on = if potato {
         false
@@ -1330,6 +1518,49 @@ async fn yt_resolve_and_proxy(
 
     let track_title = title.as_deref().unwrap_or("").trim();
     let track_artist = artist.as_deref().unwrap_or("").trim();
+
+    if effective_cache_limit_mb > 0 {
+        if let Some(cached_path) = find_cached_song_file(&video_id) {
+            let ext = cached_path
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("m4a")
+                .to_ascii_lowercase();
+            let lossless = matches!(ext.as_str(), "flac" | "wav");
+            if lossless || quality_tier != AudioQuality::Lossless || active_addons.is_empty() {
+                return Ok(YtResolvedPlayback {
+                    player: PlayerResolveResult {
+                        video_id: video_id.clone(),
+                        client_used: "SONG_CACHE".to_string(),
+                        playability_status: "OK".to_string(),
+                        playability_reason: None,
+                        title: (!track_title.is_empty()).then(|| track_title.to_string()),
+                        author: (!track_artist.is_empty()).then(|| track_artist.to_string()),
+                        length_seconds: duration_sec.map(|d| d.to_string()),
+                        audio_formats: Vec::new(),
+                        video_formats: Vec::new(),
+                        media_headers: HashMap::new(),
+                        resolve_ms: 0,
+                    },
+                    po_token: None,
+                    proxied_audio_url: None,
+                    proxied_video_url: None,
+                    resolved_source: Some(SourceResolutionMeta {
+                        source_kind: "cache".to_string(),
+                        source_name: "Song Cache".to_string(),
+                        codec: ext.clone(),
+                        kbps: None,
+                        bit_depth: None,
+                        sample_rate_hz: None,
+                        is_lossless: lossless,
+                        quality_label: format!("{} (Cached Offline)", ext.to_ascii_uppercase()),
+                        fallback_reason: None,
+                    }),
+                    cached_file_path: Some(cached_path.to_string_lossy().to_string()),
+                });
+            }
+        }
+    }
     let ext_start = std::time::Instant::now();
     let mut fallback_reason: Option<String> = None;
 
@@ -1357,6 +1588,13 @@ async fn yt_resolve_and_proxy(
                         })
                         .await;
                     let ms = ext_start.elapsed().as_millis() as u64;
+                    spawn_song_cache_fill(
+                        Arc::clone(&state.innertube),
+                        proxied.clone(),
+                        video_id.clone(),
+                        ext.codec.clone(),
+                        effective_cache_limit_mb,
+                    );
                     return Ok(YtResolvedPlayback {
                         player: PlayerResolveResult {
                             video_id: video_id.clone(),
@@ -1385,6 +1623,7 @@ async fn yt_resolve_and_proxy(
                             quality_label: ext.quality_label,
                             fallback_reason: None,
                         }),
+                        cached_file_path: None,
                     });
                 }
             }
@@ -1412,6 +1651,13 @@ async fn yt_resolve_and_proxy(
                     })
                     .await;
                 let ms = ext_start.elapsed().as_millis() as u64;
+                spawn_song_cache_fill(
+                    Arc::clone(&state.innertube),
+                    proxied.clone(),
+                    video_id.clone(),
+                    ext.codec.clone(),
+                    effective_cache_limit_mb,
+                );
                 return Ok(YtResolvedPlayback {
                     player: PlayerResolveResult {
                         video_id: video_id.clone(),
@@ -1440,6 +1686,7 @@ async fn yt_resolve_and_proxy(
                         quality_label: ext.quality_label,
                         fallback_reason,
                     }),
+                    cached_file_path: None,
                 });
             }
         }
@@ -1631,6 +1878,16 @@ async fn yt_resolve_and_proxy(
         }
     };
 
+    if let Some(ref p_url) = proxied_audio_url {
+        spawn_song_cache_fill(
+            Arc::clone(&state.innertube),
+            p_url.clone(),
+            player.video_id.clone(),
+            yt_codec.clone(),
+            effective_cache_limit_mb,
+        );
+    }
+
     Ok(YtResolvedPlayback {
         player,
         po_token,
@@ -1649,6 +1906,7 @@ async fn yt_resolve_and_proxy(
                 .unwrap_or_else(|| format!("{} (YouTube Music)", yt_codec.to_ascii_uppercase())),
             fallback_reason,
         }),
+        cached_file_path: None,
     })
 }
 
@@ -1754,6 +2012,9 @@ pub fn run() {
             downloads_list_files,
             downloads_delete_file,
             downloads_save_track,
+            storage_get_song_cache_stats,
+            storage_enforce_cache_limit,
+            storage_clear_song_cache,
             perf_apply_mode,
             source_test_addon,
             spotify_session_status,

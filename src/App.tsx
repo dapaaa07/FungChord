@@ -89,6 +89,7 @@ import {
   type SearchFilter,
   type SearchSuggestionsResult,
   type SearchTrackResult,
+  type SongCacheStats,
   type SpotifyPlaylist,
   type TrackProbeResult,
   type YtResolvedPlayback,
@@ -137,6 +138,9 @@ import {
   spotifySessionStatus,
   spotifySetCookie,
   spotifySignout,
+  storageClearSongCache,
+  storageEnforceCacheLimit,
+  storageGetSongCacheStats,
   ytBrowseCategoryTracks,
   ytCompleteSignin,
   ytGetArtistPage,
@@ -595,6 +599,13 @@ export function App() {
   const [downloadsMsg, setDownloadsMsg] = createSignal("");
   const [downloadingVideoId, setDownloadingVideoId] = createSignal<string | null>(null);
 
+  // Song Cache Limit
+  const initialCacheMb = Number(localStorage.getItem("bitchord_song_cache_limit_mb") ?? "512");
+  const [songCacheLimitMb, setSongCacheLimitMb] = createSignal<number>(
+    Number.isFinite(initialCacheMb) && initialCacheMb >= 0 ? initialCacheMb : 512
+  );
+  const [songCacheStats, setSongCacheStats] = createSignal<SongCacheStats | null>(null);
+
   const getPartyDeviceId = () => {
     let id = localStorage.getItem("bitchord_device_id");
     if (!id) {
@@ -629,6 +640,24 @@ export function App() {
     );
     setSearchQueryHistory(next);
     localStorage.setItem("bitchord_search_queries", JSON.stringify(next));
+  };
+
+  const refreshSongCacheStats = async () => {
+    try {
+      setSongCacheStats(await storageGetSongCacheStats());
+    } catch {
+      // ignore
+    }
+  };
+
+  const updateSongCacheLimit = async (limitMb: number) => {
+    setSongCacheLimitMb(limitMb);
+    localStorage.setItem("bitchord_song_cache_limit_mb", String(limitMb));
+    try {
+      setSongCacheStats(await storageEnforceCacheLimit(limitMb));
+    } catch {
+      // ignore
+    }
   };
 
   const refreshDownloadsList = async (dirOverride?: string) => {
@@ -1393,6 +1422,7 @@ export function App() {
           addons: addonSources(),
           spatialEnabled: dsp().spatialEnabled,
           potatoMode: potatoMode(),
+          cacheLimitMb: songCacheLimitMb(),
         }
       );
       setResolvedPlayback(resolved);
@@ -1405,18 +1435,24 @@ export function App() {
       setCurrentTrack(finalTrack);
       retriedWebRemixForVideoId = null;
 
-      if (resolved.proxiedAudioUrl) {
+      if (resolved.cachedFilePath || resolved.proxiedAudioUrl) {
         const bestAudio = resolved.player.audioFormats[0];
         const durationHint = resolved.player.lengthSeconds
           ? Number(resolved.player.lengthSeconds) * 1000
           : parseDurationHintMs(track.duration);
-        const state = await audioPlayUrl(
-          resolved.proxiedAudioUrl,
-          finalTrack.title,
-          finalTrack.artist,
-          bestAudio?.loudnessDb ?? null,
-          Number.isFinite(durationHint) ? durationHint : null
-        );
+        const state = resolved.cachedFilePath
+          ? await audioPlayFile(
+              resolved.cachedFilePath,
+              finalTrack.title,
+              finalTrack.artist
+            )
+          : await audioPlayUrl(
+              resolved.proxiedAudioUrl!,
+              finalTrack.title,
+              finalTrack.artist,
+              bestAudio?.loudnessDb ?? null,
+              Number.isFinite(durationHint) ? durationHint : null
+            );
         manualStopLock = false;
         setAudioState(state);
         if (state.lastError) {
@@ -1690,6 +1726,7 @@ export function App() {
         localStorage.setItem("bitchord_downloads_dir", activeDlDir);
       }
       await refreshDownloadsList(activeDlDir);
+      await refreshSongCacheStats();
     } catch (e) {
       setStatusError(String(e));
     }
@@ -4917,16 +4954,28 @@ export function App() {
                           </button>
                         </Show>
 
-                        <Show when={matches("Storage Cache")}>
+                        <Show when={matches("Storage Cache Song Limit")}>
                           <button
                             type="button"
                             class="settings-row"
-                            onClick={() => setSettingsSection("Storage")}
+                            onClick={() => {
+                              setSettingsSection("Storage");
+                              void refreshSongCacheStats();
+                            }}
                           >
                             <span class="settings-row-icon"><DatabaseIcon size={17} /></span>
                             <div class="settings-row-text">
                               <div class="settings-row-title">Storage</div>
                             </div>
+                            <span class="settings-row-value">
+                              {songCacheLimitMb() === 0
+                                ? "Cache Off"
+                                : songCacheLimitMb() >= 1000000
+                                  ? "Unlimited"
+                                  : songCacheLimitMb() >= 1024
+                                    ? `${(songCacheLimitMb() / 1024).toFixed(0)} GB`
+                                    : `${songCacheLimitMb()} MB`}
+                            </span>
                             <ChevronRightIcon size={15} class="settings-chevron" />
                           </button>
                         </Show>
@@ -6228,6 +6277,65 @@ export function App() {
                     </Show>
 
                     <Show when={sec() === "Storage"}>
+                      <div class="astra-card">
+                        <div class="shelf-header">
+                          <h3>Song Cache Limit</h3>
+                          <button
+                            type="button"
+                            class="pill-btn"
+                            onClick={async () => {
+                              setSongCacheStats(await storageClearSongCache());
+                            }}
+                          >
+                            Clear Cache
+                          </button>
+                        </div>
+                        <p class="secondary">
+                          Caches streamed songs locally for instant replay and automatically trims oldest tracks when usage passes the limit.
+                        </p>
+
+                        <div class="kv-row" style={{ "margin-top": "10px" }}>
+                          <span>Current Usage</span>
+                          <strong>
+                            {((songCacheStats()?.usedBytes ?? 0) / (1024 * 1024)).toFixed(1)} MB ·{" "}
+                            {songCacheStats()?.fileCount ?? 0} songs
+                          </strong>
+                        </div>
+                        <Show when={songCacheStats()?.cacheDir}>
+                          <div class="secondary" style={{ "font-size": "11.5px", "margin-top": "4px" }}>
+                            {songCacheStats()!.cacheDir}
+                          </div>
+                        </Show>
+
+                        <div class="chip-row" style={{ "margin-top": "12px" }}>
+                          <For
+                            each={[
+                              { mb: 0, label: "Off (0 MB)" },
+                              { mb: 128, label: "128 MB" },
+                              { mb: 256, label: "256 MB" },
+                              { mb: 512, label: "512 MB" },
+                              { mb: 1024, label: "1 GB" },
+                              { mb: 2048, label: "2 GB" },
+                              { mb: 4096, label: "4 GB" },
+                              { mb: 1000000, label: "Unlimited" },
+                            ]}
+                          >
+                            {(opt) => (
+                              <button
+                                type="button"
+                                classList={{
+                                  chip: true,
+                                  active: songCacheLimitMb() === opt.mb,
+                                }}
+                                onClick={() => void updateSongCacheLimit(opt.mb)}
+                              >
+                                {opt.label}
+                              </button>
+                            )}
+                          </For>
+                        </div>
+                      </div>
+
                       <div class="astra-card">
                         <h3>Local Storage</h3>
                         <div class="kv-row">

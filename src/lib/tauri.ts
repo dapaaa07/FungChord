@@ -231,6 +231,7 @@ export interface YtResolvedPlayback {
   proxiedAudioUrl: string | null;
   proxiedVideoUrl: string | null;
   resolvedSource?: SourceResolutionMeta | null;
+  cachedFilePath?: string | null;
 }
 
 export interface YtSessionStatus {
@@ -371,6 +372,7 @@ export const ytResolveAndProxy = (
     addons?: AddonSourceConfig[];
     spatialEnabled?: boolean;
     potatoMode?: boolean;
+    cacheLimitMb?: number;
   }
 ) =>
   invoke<YtResolvedPlayback>("yt_resolve_and_proxy", {
@@ -385,6 +387,7 @@ export const ytResolveAndProxy = (
     addons: options?.addons ?? [],
     spatialEnabled: options?.spatialEnabled ?? false,
     potatoMode: options?.potatoMode ?? false,
+    cacheLimitMb: options?.cacheLimitMb ?? 512,
   });
 
 export interface PerfTrimResult {
@@ -682,6 +685,19 @@ export const downloadsListFiles = (dir: string) =>
   invoke<DownloadedTrackInfo[]>("downloads_list_files", { dir });
 export const downloadsDeleteFile = (filePath: string) =>
   invoke<void>("downloads_delete_file", { filePath });
+
+export interface SongCacheStats {
+  cacheDir: string;
+  fileCount: number;
+  usedBytes: number;
+}
+
+export const storageGetSongCacheStats = () =>
+  invoke<SongCacheStats>("storage_get_song_cache_stats");
+export const storageEnforceCacheLimit = (limitMb: number) =>
+  invoke<SongCacheStats>("storage_enforce_cache_limit", { limitMb });
+export const storageClearSongCache = () =>
+  invoke<SongCacheStats>("storage_clear_song_cache");
 export const downloadsSaveTrack = (params: {
   targetDir: string;
   videoId: string;

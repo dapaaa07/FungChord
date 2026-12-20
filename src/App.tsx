@@ -6,7 +6,9 @@ import {
   ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
+  CloudIcon,
   DatabaseIcon,
+  DiscordIcon,
   DownloadIcon,
   ExpandIcon,
   FungChordLogoIcon,
@@ -67,6 +69,7 @@ import {
   type AudioOutputMode,
   type AudioPipelineState,
   type AudioQuality,
+  type DiscordRpcStatus,
   type DspSettings,
   type EngineStatus,
   type HomeShelf,
@@ -77,6 +80,7 @@ import {
   type SearchFilter,
   type SearchSuggestionsResult,
   type SearchTrackResult,
+  type SpotifyPlaylist,
   type TrackProbeResult,
   type YtResolvedPlayback,
   audioGetDsp,
@@ -89,13 +93,26 @@ import {
   audioSetOutputConfig,
   audioStop,
   audioUpdateDsp,
+  discordProbeIpc,
+  discordUpdatePresence,
   fetchArtworkDataUrl,
   getEngineStatus,
   listAudioDevices,
   lyricsGet,
   probeLocalAudio,
+  scrobbleDispatch,
+  scrobbleLastFmAuth,
+  scrobbleValidateListenBrainz,
+  scrobbleValidateResonance,
   setWindowTheme,
   sourceTestAddon,
+  spotifyCompleteSignin,
+  spotifyGetPlaylists,
+  spotifyGetPlaylistTracks,
+  spotifyOpenSignin,
+  spotifySessionStatus,
+  spotifySetCookie,
+  spotifySignout,
   ytBrowseCategoryTracks,
   ytCompleteSignin,
   ytGetArtistPage,
@@ -445,10 +462,76 @@ export function App() {
     createSignal<PlayerClientProfile>("auto");
   const [usePoToken, setUsePoToken] = createSignal(false);
 
+  // Account & Integrations (Spotify, Discord RPC, ListenBrainz, Resonance Custom Server, Last.fm)
+  const [spotifyConnected, setSpotifyConnected] = createSignal(false);
+  const [spotifySigninAwaiting, setSpotifySigninAwaiting] = createSignal(false);
+  const [spotifyCookieInput, setSpotifyCookieInput] = createSignal(
+    localStorage.getItem("bitchord_spotify_spdc") || ""
+  );
+  const [spotifyPlaylists, setSpotifyPlaylists] = createSignal<SpotifyPlaylist[]>([]);
+  const [spotifyLoading, setSpotifyLoading] = createSignal(false);
+  const [spotifyMsg, setSpotifyMsg] = createSignal("");
+
+  const [discordEnabled, setDiscordEnabled] = createSignal(
+    localStorage.getItem("bitchord_discord_enabled") === "1"
+  );
+  const [discordShowButtons, setDiscordShowButtons] = createSignal(
+    localStorage.getItem("bitchord_discord_buttons") !== "0"
+  );
+  const [discordStatus, setDiscordStatus] = createSignal<DiscordRpcStatus>({
+    connected: false,
+    mode: "ipc",
+    message: "Not connected",
+  });
+
+  const [listenBrainzEnabled, setListenBrainzEnabled] = createSignal(
+    localStorage.getItem("bitchord_lb_enabled") === "1"
+  );
+  const [listenBrainzToken, setListenBrainzToken] = createSignal(
+    localStorage.getItem("bitchord_lb_token") || ""
+  );
+  const [listenBrainzUsername, setListenBrainzUsername] = createSignal(
+    localStorage.getItem("bitchord_lb_user") || ""
+  );
+  const [listenBrainzMsg, setListenBrainzMsg] = createSignal("");
+
+  const [resonanceEnabled, setResonanceEnabled] = createSignal(
+    localStorage.getItem("bitchord_res_enabled") === "1"
+  );
+  const [resonanceServer, setResonanceServer] = createSignal(
+    localStorage.getItem("bitchord_res_server") || ""
+  );
+  const [resonanceUsername, setResonanceUsername] = createSignal(
+    localStorage.getItem("bitchord_res_user") || ""
+  );
+  const [resonanceApiKey, setResonanceApiKey] = createSignal(
+    localStorage.getItem("bitchord_res_key") || ""
+  );
+  const [resonanceMsg, setResonanceMsg] = createSignal("");
+
+  const [lastFmEnabled, setLastFmEnabled] = createSignal(
+    localStorage.getItem("bitchord_lfm_enabled") === "1"
+  );
+  const [lastFmApiKey, setLastFmApiKey] = createSignal(
+    localStorage.getItem("bitchord_lfm_apikey") || ""
+  );
+  const [lastFmSecret, setLastFmSecret] = createSignal(
+    localStorage.getItem("bitchord_lfm_secret") || ""
+  );
+  const [lastFmSessionKey, setLastFmSessionKey] = createSignal(
+    localStorage.getItem("bitchord_lfm_sk") || ""
+  );
+  const [lastFmUsername, setLastFmUsername] = createSignal(
+    localStorage.getItem("bitchord_lfm_user") || ""
+  );
+  const [lastFmPassword, setLastFmPassword] = createSignal("");
+  const [lastFmMsg, setLastFmMsg] = createSignal("");
+
   let prevWasPlaying = false;
   let manualStopLock = false;
   let advancingAuto = false;
   let retriedWebRemixForVideoId: string | null = null;
+  let scrobbledTrackKey: string | null = null;
   let suggestionTimer: number | undefined;
   let suggestionReqSeq = 0;
 
@@ -469,6 +552,87 @@ export function App() {
     );
     setSearchQueryHistory(next);
     localStorage.setItem("bitchord_search_queries", JSON.stringify(next));
+  };
+
+  const syncDiscordPresence = (
+    trackOverride?: SearchTrackResult | null,
+    isPlayingOverride?: boolean,
+    posMsOverride?: number,
+    durMsOverride?: number | null
+  ) => {
+    if (!discordEnabled()) {
+      void discordUpdatePresence(null).catch(() => {});
+      return;
+    }
+    const active = trackOverride !== undefined ? trackOverride : currentTrack();
+    const st = audioState();
+    const playing =
+      isPlayingOverride !== undefined
+        ? isPlayingOverride
+        : st.isPlaying && !st.isPaused;
+    if (!active || !playing) {
+      void discordUpdatePresence(null)
+        .then(setDiscordStatus)
+        .catch(() => {});
+      return;
+    }
+    const qualityStr =
+      resolvedPlayback()?.resolvedSource?.qualityLabel ??
+      audioQualityLabel(audioQuality());
+    void discordUpdatePresence({
+      title: active.title,
+      artist: active.artist,
+      artworkUrl: active.thumbnailUrl ?? null,
+      videoId: active.videoId || null,
+      positionMs: posMsOverride ?? st.positionMs ?? 0,
+      durationMs: durMsOverride ?? st.durationMs ?? null,
+      qualityLabel: qualityStr,
+      isPlaying: true,
+      showButtons: discordShowButtons(),
+    })
+      .then(setDiscordStatus)
+      .catch(() => {});
+  };
+
+  const dispatchTrackScrobble = (
+    track: SearchTrackResult,
+    playingNow: boolean,
+    durationMs: number | null
+  ) => {
+    if (
+      !listenBrainzEnabled() &&
+      !resonanceEnabled() &&
+      !lastFmEnabled()
+    ) {
+      return;
+    }
+    const cleanArtist =
+      track.artist.replace(/\s*-\s*Topic$/i, "").trim() || "Unknown Artist";
+    void scrobbleDispatch({
+      artist: cleanArtist,
+      title: track.title,
+      album: null,
+      durationMs,
+      playingNow,
+      listenbrainzEnabled: listenBrainzEnabled() && !!listenBrainzToken().trim(),
+      listenbrainzToken: listenBrainzToken().trim() || null,
+      resonanceEnabled:
+        resonanceEnabled() &&
+        !!resonanceServer().trim() &&
+        !!resonanceUsername().trim() &&
+        !!resonanceApiKey().trim(),
+      resonanceServer: resonanceServer().trim() || null,
+      resonanceUsername: resonanceUsername().trim() || null,
+      resonanceApiKey: resonanceApiKey().trim() || null,
+      lastfmEnabled:
+        lastFmEnabled() &&
+        !!lastFmApiKey().trim() &&
+        !!lastFmSecret().trim() &&
+        !!lastFmSessionKey().trim(),
+      lastfmApiKey: lastFmApiKey().trim() || null,
+      lastfmSecret: lastFmSecret().trim() || null,
+      lastfmSessionKey: lastFmSessionKey().trim() || null,
+    }).catch(() => {});
   };
 
   const selectAudioQuality = (q: AudioQuality) => {
@@ -1034,7 +1198,16 @@ export function App() {
         );
         manualStopLock = false;
         setAudioState(state);
-        if (state.lastError) setStatusError(state.lastError);
+        if (state.lastError) {
+          setStatusError(state.lastError);
+        } else {
+          scrobbledTrackKey = null;
+          const durMs =
+            state.durationMs ??
+            (Number.isFinite(durationHint) ? durationHint : null);
+          syncDiscordPresence(finalTrack, true, 0, durMs);
+          dispatchTrackScrobble(finalTrack, true, durMs);
+        }
       } else {
         manualStopLock = false;
         setStatusError(
@@ -1083,9 +1256,13 @@ export function App() {
   const togglePlayPause = async () => {
     const st = audioState();
     if (st.isPlaying && !st.isPaused) {
-      setAudioState(await audioPause());
+      const next = await audioPause();
+      setAudioState(next);
+      syncDiscordPresence(currentTrack(), false);
     } else if (st.isPlaying && st.isPaused) {
-      setAudioState(await audioResume());
+      const next = await audioResume();
+      setAudioState(next);
+      syncDiscordPresence(currentTrack(), true, next.positionMs, next.durationMs);
     } else if (currentTrack()) {
       await playTrack(currentTrack()!, { skipPrevPush: true, keepQueue: true });
     } else {
@@ -1174,6 +1351,19 @@ export function App() {
       setYtSignedIn(ytSt.signedIn);
       setYtAccountName(ytSt.accountName ?? null);
       setYtAccountAvatar(ytSt.avatarUrl ?? null);
+
+      const savedSpDc = localStorage.getItem("bitchord_spotify_spdc");
+      if (savedSpDc) {
+        const sp = await spotifySetCookie(savedSpDc);
+        setSpotifyConnected(sp.connected);
+      } else {
+        const sp = await spotifySessionStatus();
+        setSpotifyConnected(sp.connected);
+      }
+      if (discordEnabled()) {
+        const dr = await discordProbeIpc();
+        setDiscordStatus(dr);
+      }
     } catch (e) {
       setStatusError(String(e));
     }
@@ -1228,6 +1418,15 @@ export function App() {
             };
             setListenStats(flushed);
             localStorage.setItem("bitchord_listen_stats", JSON.stringify(flushed));
+          }
+
+          const active = currentTrack();
+          if (active && next.durationMs && next.durationMs >= 30_000) {
+            const thresholdMs = Math.min(Math.max(next.durationMs * 0.5, 30_000), 180_000);
+            if (next.positionMs >= thresholdMs && scrobbledTrackKey !== active.videoId) {
+              scrobbledTrackKey = active.videoId;
+              dispatchTrackScrobble(active, false, next.durationMs);
+            }
           }
         }
 
@@ -3959,9 +4158,33 @@ export function App() {
                           <button
                             type="button"
                             class="pill-btn"
-                            onClick={() => setSettingsSection(null)}
+                            onClick={() => {
+                              const parentSections = [
+                                "YouTube Music Account",
+                                "Spotify",
+                                "Discord",
+                                "ListenBrainz",
+                                "Custom server",
+                                "Last.fm",
+                              ];
+                              setSettingsSection(
+                                parentSections.includes(sec() || "")
+                                  ? "Account & integrations"
+                                  : null
+                              );
+                            }}
                           >
-                            <ChevronLeftIcon size={14} /> Settings
+                            <ChevronLeftIcon size={14} />{" "}
+                            {[
+                              "YouTube Music Account",
+                              "Spotify",
+                              "Discord",
+                              "ListenBrainz",
+                              "Custom server",
+                              "Last.fm",
+                            ].includes(sec() || "")
+                              ? "Account & integrations"
+                              : "Settings"}
                           </button>
                           <h2 class="settings-heading">{sec()}</h2>
                         </div>
@@ -4336,6 +4559,180 @@ export function App() {
 
                     {/* Sub-pages for Settings */}
                     <Show when={sec() === "Account & integrations"}>
+                      <div class="settings-group-card">
+                        <button
+                          type="button"
+                          class="settings-row"
+                          onClick={() => setSettingsSection("YouTube Music Account")}
+                        >
+                          <span class="settings-row-icon"><UserIcon size={17} /></span>
+                          <div class="settings-row-text">
+                            <div class="settings-row-title">
+                              {ytSignedIn() ? ytAccountName() || "YouTube Account" : "Sign in"}
+                            </div>
+                            <div class="settings-row-sub">Manage YouTube Music accounts</div>
+                          </div>
+                          <ChevronRightIcon size={15} class="settings-chevron" />
+                        </button>
+                      </div>
+
+                      <div class="settings-section-label">SPOTIFY</div>
+                      <div class="settings-group-card">
+                        <button
+                          type="button"
+                          class="settings-row"
+                          onClick={() => setSettingsSection("Spotify")}
+                        >
+                          <span class="settings-row-icon"><SpotifyIcon size={17} /></span>
+                          <div class="settings-row-text">
+                            <div class="settings-row-title">Spotify</div>
+                            <div class="settings-row-sub">
+                              {spotifyConnected() ? "Connected" : "Not connected"}
+                            </div>
+                          </div>
+                          <ChevronRightIcon size={15} class="settings-chevron" />
+                        </button>
+                      </div>
+                      <p class="settings-note">
+                        Sign in to load your playlists. Playback uses YouTube Music.
+                      </p>
+
+                      <div class="settings-section-label">RICH PRESENCE</div>
+                      <div class="settings-group-card">
+                        <button
+                          type="button"
+                          class="settings-row"
+                          onClick={() => setSettingsSection("Discord")}
+                        >
+                          <span class="settings-row-icon"><DiscordIcon size={17} /></span>
+                          <div class="settings-row-text">
+                            <div class="settings-row-title">Discord</div>
+                            <div class="settings-row-sub">
+                              {discordEnabled()
+                                ? discordStatus().connected
+                                  ? "Connected"
+                                  : "Enabled · waiting for Discord"
+                                : "Not connected"}
+                            </div>
+                          </div>
+                          <ChevronRightIcon size={15} class="settings-chevron" />
+                        </button>
+                      </div>
+                      <p class="settings-note">
+                        Show what you are playing on your Discord profile.
+                      </p>
+
+                      <div class="settings-section-label">SCROBBLING</div>
+                      <div class="settings-group-card">
+                        <div
+                          class="settings-row"
+                          onClick={() => setSettingsSection("ListenBrainz")}
+                        >
+                          <span class="settings-row-icon"><CloudIcon size={17} /></span>
+                          <div class="settings-row-text">
+                            <div class="settings-row-title">ListenBrainz</div>
+                            <div class="settings-row-sub">
+                              {listenBrainzToken().trim()
+                                ? listenBrainzUsername()
+                                  ? `Connected as ${listenBrainzUsername()}`
+                                  : "Token configured"
+                                : "Enter a token to enable"}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={listenBrainzEnabled()}
+                            classList={{ "settings-switch": true, on: listenBrainzEnabled() }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (!listenBrainzToken().trim()) {
+                                setSettingsSection("ListenBrainz");
+                                return;
+                              }
+                              const next = !listenBrainzEnabled();
+                              setListenBrainzEnabled(next);
+                              localStorage.setItem("bitchord_lb_enabled", next ? "1" : "0");
+                            }}
+                          />
+                        </div>
+
+                        <div
+                          class="settings-row"
+                          onClick={() => setSettingsSection("Custom server")}
+                        >
+                          <span class="settings-row-icon"><CloudIcon size={17} /></span>
+                          <div class="settings-row-text">
+                            <div class="settings-row-title">Custom server</div>
+                            <div class="settings-row-sub">
+                              {resonanceServer().trim()
+                                ? `${resonanceServer().trim()} (${resonanceUsername().trim() || "configured"})`
+                                : "Enter an address to enable"}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={resonanceEnabled()}
+                            classList={{ "settings-switch": true, on: resonanceEnabled() }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (
+                                !resonanceServer().trim() ||
+                                !resonanceUsername().trim() ||
+                                !resonanceApiKey().trim()
+                              ) {
+                                setSettingsSection("Custom server");
+                                return;
+                              }
+                              const next = !resonanceEnabled();
+                              setResonanceEnabled(next);
+                              localStorage.setItem("bitchord_res_enabled", next ? "1" : "0");
+                            }}
+                          />
+                        </div>
+
+                        <div
+                          class="settings-row"
+                          style={{
+                            opacity: lastFmSessionKey().trim() ? 1 : 0.72,
+                          }}
+                          onClick={() => setSettingsSection("Last.fm")}
+                        >
+                          <span class="settings-row-icon"><HistoryIcon size={17} /></span>
+                          <div class="settings-row-text">
+                            <div class="settings-row-title">Last.fm</div>
+                            <div class="settings-row-sub">
+                              {lastFmSessionKey().trim()
+                                ? `Connected as ${lastFmUsername() || "Last.fm user"}`
+                                : "This build has no Last.fm API key"}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={lastFmEnabled()}
+                            disabled={!lastFmSessionKey().trim()}
+                            classList={{ "settings-switch": true, on: lastFmEnabled() }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (!lastFmSessionKey().trim()) {
+                                setSettingsSection("Last.fm");
+                                return;
+                              }
+                              const next = !lastFmEnabled();
+                              setLastFmEnabled(next);
+                              localStorage.setItem("bitchord_lfm_enabled", next ? "1" : "0");
+                            }}
+                          />
+                        </div>
+                      </div>
+                      <p class="settings-note">
+                        Scrobble your listens to Last.fm, ListenBrainz and your own server. Each one works on its own, so you can turn on several.
+                      </p>
+                    </Show>
+
+                    <Show when={sec() === "YouTube Music Account"}>
                       <div class="astra-card">
                         <h3>YouTube Music &amp; Google Account</h3>
                         <p class="secondary">
@@ -4357,6 +4754,461 @@ export function App() {
                               Sign Out ({ytAccountName() || "Google"})
                             </button>
                           </Show>
+                        </div>
+                      </div>
+                    </Show>
+
+                    <Show when={sec() === "Spotify"}>
+                      <div class="astra-card">
+                        <h3>Spotify Web Player Integration</h3>
+                        <p class="secondary">
+                          Sign in to load your Spotify library &amp; Liked Songs playlists. Playback resolves automatically via YouTube Music or your configured lossless addons.
+                        </p>
+                        <div class="chip-row" style={{ "margin-top": "12px" }}>
+                          <Show when={!spotifyConnected() && !spotifySigninAwaiting()}>
+                            <button
+                              type="button"
+                              class="pill-btn primary"
+                              onClick={async () => {
+                                setSpotifyMsg("");
+                                try {
+                                  await spotifyOpenSignin();
+                                  setSpotifySigninAwaiting(true);
+                                } catch (e) {
+                                  setSpotifyMsg(String(e));
+                                }
+                              }}
+                            >
+                              Sign In with Spotify
+                            </button>
+                          </Show>
+                          <Show when={spotifySigninAwaiting()}>
+                            <button
+                              type="button"
+                              class="pill-btn primary"
+                              onClick={async () => {
+                                try {
+                                  const res = await spotifyCompleteSignin();
+                                  setSpotifyConnected(res.connected);
+                                  setSpotifySigninAwaiting(false);
+                                  setSpotifyMsg("Spotify connected! Loading your playlists...");
+                                  setSpotifyLoading(true);
+                                  const pls = await spotifyGetPlaylists();
+                                  setSpotifyPlaylists(pls);
+                                  setSpotifyMsg(`Loaded ${pls.length} Spotify playlists.`);
+                                } catch (e) {
+                                  setSpotifyMsg(String(e));
+                                } finally {
+                                  setSpotifyLoading(false);
+                                }
+                              }}
+                            >
+                              Complete Spotify Sign-In
+                            </button>
+                          </Show>
+                          <Show when={spotifyConnected()}>
+                            <button
+                              type="button"
+                              class="pill-btn primary"
+                              disabled={spotifyLoading()}
+                              onClick={async () => {
+                                setSpotifyLoading(true);
+                                setSpotifyMsg("");
+                                try {
+                                  const pls = await spotifyGetPlaylists();
+                                  setSpotifyPlaylists(pls);
+                                  setSpotifyMsg(`Loaded ${pls.length} Spotify playlists.`);
+                                } catch (e) {
+                                  setSpotifyMsg(String(e));
+                                } finally {
+                                  setSpotifyLoading(false);
+                                }
+                              }}
+                            >
+                              {spotifyLoading() ? "Loading..." : "Load My Spotify Playlists"}
+                            </button>
+                            <button
+                              type="button"
+                              class="pill-btn"
+                              onClick={async () => {
+                                await spotifySignout();
+                                localStorage.removeItem("bitchord_spotify_spdc");
+                                setSpotifyCookieInput("");
+                                setSpotifyConnected(false);
+                                setSpotifyPlaylists([]);
+                                setSpotifyMsg("Signed out from Spotify.");
+                              }}
+                            >
+                              Disconnect Spotify
+                            </button>
+                          </Show>
+                        </div>
+
+                        <div style={{ "margin-top": "14px", display: "flex", gap: "8px" }}>
+                          <input
+                            type="password"
+                            class="addon-input"
+                            style={{ height: "38px" }}
+                            placeholder="Optional: paste Spotify sp_dc cookie"
+                            value={spotifyCookieInput()}
+                            onInput={(e) => setSpotifyCookieInput(e.currentTarget.value)}
+                          />
+                          <button
+                            type="button"
+                            class="pill-btn"
+                            onClick={async () => {
+                              const raw = spotifyCookieInput().trim();
+                              const res = await spotifySetCookie(raw);
+                              if (raw) {
+                                localStorage.setItem("bitchord_spotify_spdc", raw);
+                              } else {
+                                localStorage.removeItem("bitchord_spotify_spdc");
+                              }
+                              setSpotifyConnected(res.connected);
+                              setSpotifyMsg(
+                                res.connected ? "Spotify sp_dc cookie saved." : "Cookie cleared."
+                              );
+                            }}
+                          >
+                            Save Cookie
+                          </button>
+                        </div>
+
+                        <Show when={spotifyMsg()}>
+                          <div class="addon-test-status" style={{ "margin-top": "12px" }}>
+                            {spotifyMsg()}
+                          </div>
+                        </Show>
+
+                        <Show when={spotifyPlaylists().length > 0}>
+                          <div class="settings-group-card" style={{ "margin-top": "14px" }}>
+                            <For each={spotifyPlaylists()}>
+                              {(pl) => (
+                                <button
+                                  type="button"
+                                  class="settings-row"
+                                  onClick={async () => {
+                                    setSpotifyLoading(true);
+                                    setSpotifyMsg(`Importing "${pl.name}"...`);
+                                    try {
+                                      const tracks = await spotifyGetPlaylistTracks(pl.id);
+                                      if (tracks.length > 0) {
+                                        await importPlaylistByQuery(
+                                          pl.name,
+                                          `${tracks[0].title} ${tracks[0].artist}`
+                                        );
+                                        setSpotifyMsg(
+                                          `Imported "${pl.name}" (${tracks.length} Spotify tracks fetched).`
+                                        );
+                                      } else {
+                                        setSpotifyMsg(`No tracks found in "${pl.name}".`);
+                                      }
+                                    } catch (e) {
+                                      setSpotifyMsg(String(e));
+                                    } finally {
+                                      setSpotifyLoading(false);
+                                    }
+                                  }}
+                                >
+                                  <div class="settings-row-text">
+                                    <div class="settings-row-title">{pl.name}</div>
+                                    <div class="settings-row-sub">
+                                      {pl.owner ? `By ${pl.owner}` : "Spotify Library"}
+                                    </div>
+                                  </div>
+                                  <span class="settings-row-value">Import</span>
+                                </button>
+                              )}
+                            </For>
+                          </div>
+                        </Show>
+                      </div>
+                    </Show>
+
+                    <Show when={sec() === "Discord"}>
+                      <div class="astra-card">
+                        <h3>Discord Rich Presence (Local IPC)</h3>
+                        <p class="secondary">
+                          Broadcasts what you are listening to directly to Discord Desktop running on Windows using BitChord&apos;s app presence (App ID 1543679166967193620) without sharing your Discord password.
+                        </p>
+                        <div class="kv-row" style={{ "margin-top": "12px" }}>
+                          <span>Enable Discord Rich Presence</span>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={discordEnabled()}
+                            classList={{ "settings-switch": true, on: discordEnabled() }}
+                            onClick={async () => {
+                              const next = !discordEnabled();
+                              setDiscordEnabled(next);
+                              localStorage.setItem("bitchord_discord_enabled", next ? "1" : "0");
+                              if (next) {
+                                const st = await discordProbeIpc();
+                                setDiscordStatus(st);
+                                syncDiscordPresence(currentTrack());
+                              } else {
+                                setDiscordStatus({
+                                  connected: false,
+                                  mode: "ipc",
+                                  message: "Disabled",
+                                });
+                                void discordUpdatePresence(null);
+                              }
+                            }}
+                          />
+                        </div>
+                        <div class="kv-row">
+                          <span>Show Listen on YouTube Music button</span>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={discordShowButtons()}
+                            classList={{ "settings-switch": true, on: discordShowButtons() }}
+                            onClick={() => {
+                              const next = !discordShowButtons();
+                              setDiscordShowButtons(next);
+                              localStorage.setItem("bitchord_discord_buttons", next ? "1" : "0");
+                              syncDiscordPresence(currentTrack());
+                            }}
+                          />
+                        </div>
+                        <div class="addon-test-status" style={{ "margin-top": "12px" }}>
+                          Status: {discordStatus().message}
+                        </div>
+                        <div class="chip-row" style={{ "margin-top": "12px" }}>
+                          <button
+                            type="button"
+                            class="pill-btn primary"
+                            onClick={async () => {
+                              const st = await discordProbeIpc();
+                              setDiscordStatus(st);
+                              if (st.connected && discordEnabled()) {
+                                syncDiscordPresence(currentTrack());
+                              }
+                            }}
+                          >
+                            Test Discord Desktop Connection
+                          </button>
+                        </div>
+                      </div>
+                    </Show>
+
+                    <Show when={sec() === "ListenBrainz"}>
+                      <div class="astra-card">
+                        <h3>ListenBrainz Scrobbling</h3>
+                        <p class="secondary">
+                          Submits playing_now and finished listens directly to api.listenbrainz.org/1/submit-listens.
+                        </p>
+                        <input
+                          type="password"
+                          class="addon-input"
+                          style={{ "margin-top": "12px" }}
+                          placeholder="ListenBrainz User Token"
+                          value={listenBrainzToken()}
+                          onInput={(e) => setListenBrainzToken(e.currentTarget.value)}
+                        />
+                        <Show when={listenBrainzMsg()}>
+                          <div class="addon-test-status" style={{ "margin-top": "10px" }}>
+                            {listenBrainzMsg()}
+                          </div>
+                        </Show>
+                        <div class="chip-row" style={{ "margin-top": "12px" }}>
+                          <button
+                            type="button"
+                            class="pill-btn primary"
+                            onClick={async () => {
+                              const tok = listenBrainzToken().trim();
+                              if (!tok) return;
+                              const res = await scrobbleValidateListenBrainz(tok);
+                              setListenBrainzMsg(res.message);
+                              if (res.ok) {
+                                localStorage.setItem("bitchord_lb_token", tok);
+                                localStorage.setItem("bitchord_lb_user", res.username || "");
+                                localStorage.setItem("bitchord_lb_enabled", "1");
+                                setListenBrainzUsername(res.username || "");
+                                setListenBrainzEnabled(true);
+                              }
+                            }}
+                          >
+                            Validate &amp; Enable
+                          </button>
+                          <button
+                            type="button"
+                            class="pill-btn"
+                            onClick={() => {
+                              localStorage.removeItem("bitchord_lb_token");
+                              localStorage.removeItem("bitchord_lb_user");
+                              localStorage.setItem("bitchord_lb_enabled", "0");
+                              setListenBrainzToken("");
+                              setListenBrainzUsername("");
+                              setListenBrainzEnabled(false);
+                              setListenBrainzMsg("Token cleared.");
+                            }}
+                          >
+                            Clear
+                          </button>
+                        </div>
+                      </div>
+                    </Show>
+
+                    <Show when={sec() === "Custom server"}>
+                      <div class="astra-card">
+                        <h3>Custom Scrobble Server (Resonance)</h3>
+                        <p class="secondary">
+                          Self-hosted Resonance REST server (/api/v1/users/{"{name}"}/nowplaying &amp; /listens).
+                        </p>
+                        <div style={{ display: "flex", "flex-direction": "column", gap: "10px", "margin-top": "12px" }}>
+                          <input
+                            type="text"
+                            class="addon-input"
+                            placeholder="Server URL (e.g. https://scrobble.example.com)"
+                            value={resonanceServer()}
+                            onInput={(e) => setResonanceServer(e.currentTarget.value)}
+                          />
+                          <input
+                            type="text"
+                            class="addon-input"
+                            placeholder="Username"
+                            value={resonanceUsername()}
+                            onInput={(e) => setResonanceUsername(e.currentTarget.value)}
+                          />
+                          <input
+                            type="password"
+                            class="addon-input"
+                            placeholder="Bearer API Key"
+                            value={resonanceApiKey()}
+                            onInput={(e) => setResonanceApiKey(e.currentTarget.value)}
+                          />
+                        </div>
+                        <Show when={resonanceMsg()}>
+                          <div class="addon-test-status" style={{ "margin-top": "10px" }}>
+                            {resonanceMsg()}
+                          </div>
+                        </Show>
+                        <div class="chip-row" style={{ "margin-top": "12px" }}>
+                          <button
+                            type="button"
+                            class="pill-btn primary"
+                            onClick={async () => {
+                              const res = await scrobbleValidateResonance(
+                                resonanceServer(),
+                                resonanceUsername(),
+                                resonanceApiKey()
+                              );
+                              setResonanceMsg(res.message);
+                              if (res.ok) {
+                                localStorage.setItem("bitchord_res_server", resonanceServer().trim());
+                                localStorage.setItem("bitchord_res_user", resonanceUsername().trim());
+                                localStorage.setItem("bitchord_res_key", resonanceApiKey().trim());
+                                localStorage.setItem("bitchord_res_enabled", "1");
+                                setResonanceEnabled(true);
+                              }
+                            }}
+                          >
+                            Test &amp; Enable
+                          </button>
+                          <button
+                            type="button"
+                            class="pill-btn"
+                            onClick={() => {
+                              localStorage.removeItem("bitchord_res_server");
+                              localStorage.removeItem("bitchord_res_user");
+                              localStorage.removeItem("bitchord_res_key");
+                              localStorage.setItem("bitchord_res_enabled", "0");
+                              setResonanceServer("");
+                              setResonanceUsername("");
+                              setResonanceApiKey("");
+                              setResonanceEnabled(false);
+                              setResonanceMsg("Custom server cleared.");
+                            }}
+                          >
+                            Clear
+                          </button>
+                        </div>
+                      </div>
+                    </Show>
+
+                    <Show when={sec() === "Last.fm"}>
+                      <div class="astra-card">
+                        <h3>Last.fm Scrobbling</h3>
+                        <p class="secondary">
+                          Community open-source builds do not bundle private Last.fm API secrets. Enter your own Last.fm API Key &amp; Secret to connect your account.
+                        </p>
+                        <div style={{ display: "flex", "flex-direction": "column", gap: "10px", "margin-top": "12px" }}>
+                          <input
+                            type="text"
+                            class="addon-input"
+                            placeholder="Last.fm API Key"
+                            value={lastFmApiKey()}
+                            onInput={(e) => setLastFmApiKey(e.currentTarget.value)}
+                          />
+                          <input
+                            type="password"
+                            class="addon-input"
+                            placeholder="Last.fm Shared Secret"
+                            value={lastFmSecret()}
+                            onInput={(e) => setLastFmSecret(e.currentTarget.value)}
+                          />
+                          <input
+                            type="text"
+                            class="addon-input"
+                            placeholder="Last.fm Username"
+                            value={lastFmUsername()}
+                            onInput={(e) => setLastFmUsername(e.currentTarget.value)}
+                          />
+                          <input
+                            type="password"
+                            class="addon-input"
+                            placeholder="Last.fm Password (used once for session key)"
+                            value={lastFmPassword()}
+                            onInput={(e) => setLastFmPassword(e.currentTarget.value)}
+                          />
+                        </div>
+                        <Show when={lastFmMsg()}>
+                          <div class="addon-test-status" style={{ "margin-top": "10px" }}>
+                            {lastFmMsg()}
+                          </div>
+                        </Show>
+                        <div class="chip-row" style={{ "margin-top": "12px" }}>
+                          <button
+                            type="button"
+                            class="pill-btn primary"
+                            onClick={async () => {
+                              const res = await scrobbleLastFmAuth(
+                                lastFmApiKey(),
+                                lastFmSecret(),
+                                lastFmUsername(),
+                                lastFmPassword()
+                              );
+                              setLastFmMsg(res.message);
+                              if (res.ok) {
+                                localStorage.setItem("bitchord_lfm_apikey", lastFmApiKey().trim());
+                                localStorage.setItem("bitchord_lfm_secret", lastFmSecret().trim());
+                                localStorage.setItem("bitchord_lfm_sk", res.sessionKey);
+                                localStorage.setItem("bitchord_lfm_user", res.username);
+                                localStorage.setItem("bitchord_lfm_enabled", "1");
+                                setLastFmSessionKey(res.sessionKey);
+                                setLastFmUsername(res.username);
+                                setLastFmPassword("");
+                                setLastFmEnabled(true);
+                              }
+                            }}
+                          >
+                            Connect Last.fm
+                          </button>
+                          <button
+                            type="button"
+                            class="pill-btn"
+                            onClick={() => {
+                              localStorage.removeItem("bitchord_lfm_sk");
+                              localStorage.setItem("bitchord_lfm_enabled", "0");
+                              setLastFmSessionKey("");
+                              setLastFmEnabled(false);
+                              setLastFmMsg("Last.fm disconnected.");
+                            }}
+                          >
+                            Disconnect
+                          </button>
                         </div>
                       </div>
                     </Show>

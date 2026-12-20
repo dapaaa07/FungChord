@@ -6,19 +6,25 @@ use bitchord_core::{
     AudioOutputMode, EngineStatus, ProxyStreamSpec, StreamProxy, TrackProbeResult,
 };
 use bitchord_innertube::{
-    client::extract_sapisid, fetch_lrclib_lyrics, resolve_from_addon, resolve_from_jiosaavn,
-    test_addon_server, AccountProfile, AddonSourceConfig, AddonTestResult, ArtistPageResult,
-    AudioQuality, BotGuardBridge, HomeShelf, InnerTubeClient, LyricsResult, MoodGenreSection,
-    PlayerClientProfile, PlayerResolveResult, PoTokenPair, SearchFilter, SearchSuggestionsResult,
-    SearchTrackResult, SourceResolutionMeta,
+    client::extract_sapisid, fetch_lrclib_lyrics, fetch_spotify_playlist_tracks,
+    fetch_spotify_playlists, lastfm_get_mobile_session, probe_discord_ipc, resolve_from_addon,
+    resolve_from_jiosaavn, submit_lastfm, submit_listenbrainz, submit_resonance,
+    test_addon_server, update_discord_presence_sync, validate_listenbrainz_token,
+    validate_resonance_server, AccountProfile, AddonSourceConfig, AddonTestResult,
+    ArtistPageResult, AudioQuality, BotGuardBridge, DiscordPresenceUpdate, DiscordRpcStatus,
+    HomeShelf, InnerTubeClient, LastFmSessionResult, LyricsResult, MoodGenreSection,
+    PlayerClientProfile, PlayerResolveResult, PoTokenPair, ScrobbleValidateResult, SearchFilter,
+    SearchSuggestionsResult, SearchTrackResult, SourceResolutionMeta, SpotifyPlaylist,
+    SpotifyTrack,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
 use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
 use tokio::sync::{Mutex, RwLock};
 use tracing::info;
 
 const YT_SIGNIN_URL: &str = "https://accounts.google.com/ServiceLogin?ltmpl=music&service=youtube&passive=true&continue=https%3A%2F%2Fmusic.youtube.com%2F";
+const SPOTIFY_SIGNIN_URL: &str = "https://accounts.spotify.com/en/login?continue=https%3A%2F%2Fopen.spotify.com%2F";
 
 struct AppState {
     stream_proxy: Arc<StreamProxy>,
@@ -27,8 +33,41 @@ struct AppState {
     botguard: Arc<BotGuardBridge>,
     visitor_data: Arc<RwLock<Option<String>>>,
     youtube_cookie: Arc<RwLock<Option<String>>>,
+    spotify_cookie: Arc<RwLock<Option<String>>>,
     account_profile: Arc<RwLock<Option<AccountProfile>>>,
     botguard_lock: Arc<Mutex<()>>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SpotifySessionStatus {
+    connected: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ScrobbleDispatchRequest {
+    artist: String,
+    title: String,
+    album: Option<String>,
+    duration_ms: Option<u64>,
+    playing_now: bool,
+    listenbrainz_enabled: bool,
+    listenbrainz_token: Option<String>,
+    resonance_enabled: bool,
+    resonance_server: Option<String>,
+    resonance_username: Option<String>,
+    resonance_api_key: Option<String>,
+    lastfm_enabled: bool,
+    lastfm_api_key: Option<String>,
+    lastfm_secret: Option<String>,
+    lastfm_session_key: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ScrobbleDispatchReport {
+    errors: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -271,6 +310,239 @@ async fn mint_po_token_pair(
         streaming_data_po_token,
         mint_duration_ms: start.elapsed().as_millis() as u64,
     })
+}
+
+#[tauri::command]
+async fn spotify_session_status(state: State<'_, AppState>) -> Result<SpotifySessionStatus, String> {
+    let cookie = state.spotify_cookie.read().await;
+    Ok(SpotifySessionStatus {
+        connected: cookie.is_some(),
+    })
+}
+
+#[tauri::command]
+async fn spotify_set_cookie(
+    state: State<'_, AppState>,
+    sp_dc: String,
+) -> Result<SpotifySessionStatus, String> {
+    let clean = sp_dc.trim().to_string();
+    if clean.is_empty() {
+        *state.spotify_cookie.write().await = None;
+        return Ok(SpotifySessionStatus { connected: false });
+    }
+    *state.spotify_cookie.write().await = Some(clean);
+    Ok(SpotifySessionStatus { connected: true })
+}
+
+#[tauri::command]
+async fn spotify_open_signin(app: AppHandle) -> Result<(), String> {
+    if let Some(existing) = app.get_webview_window("spotify-signin") {
+        let _ = existing.show();
+        let _ = existing.set_focus();
+        return Ok(());
+    }
+    let url = SPOTIFY_SIGNIN_URL
+        .parse()
+        .map_err(|e| format!("invalid Spotify sign-in URL: {e}"))?;
+    WebviewWindowBuilder::new(&app, "spotify-signin", WebviewUrl::External(url))
+        .title("Sign in to Spotify — FungChord")
+        .inner_size(520.0, 720.0)
+        .center()
+        .build()
+        .map_err(|e| format!("failed to open Spotify sign-in window: {e}"))?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn spotify_complete_signin(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<SpotifySessionStatus, String> {
+    let window = app
+        .get_webview_window("spotify-signin")
+        .ok_or_else(|| "Spotify sign-in window is not open yet.".to_string())?;
+    let target_url: tauri::Url = "https://open.spotify.com/"
+        .parse()
+        .map_err(|e| format!("invalid URL: {e}"))?;
+    let cookies = window
+        .cookies_for_url(target_url)
+        .map_err(|e| format!("failed reading WebView2 cookies: {e}"))?;
+    let sp_dc = cookies
+        .into_iter()
+        .find(|c| c.name() == "sp_dc")
+        .map(|c| c.value().to_string())
+        .filter(|v| !v.is_empty())
+        .ok_or_else(|| "Spotify login cookie (sp_dc) not found yet. Finish logging in first.".to_string())?;
+
+    *state.spotify_cookie.write().await = Some(sp_dc);
+    let _ = window.close();
+    Ok(SpotifySessionStatus { connected: true })
+}
+
+#[tauri::command]
+async fn spotify_signout(state: State<'_, AppState>) -> Result<SpotifySessionStatus, String> {
+    *state.spotify_cookie.write().await = None;
+    Ok(SpotifySessionStatus { connected: false })
+}
+
+#[tauri::command]
+async fn spotify_get_playlists(state: State<'_, AppState>) -> Result<Vec<SpotifyPlaylist>, String> {
+    let cookie = state
+        .spotify_cookie
+        .read()
+        .await
+        .clone()
+        .ok_or_else(|| "Spotify is not connected".to_string())?;
+    fetch_spotify_playlists(state.innertube.http_client(), &cookie).await
+}
+
+#[tauri::command]
+async fn spotify_get_playlist_tracks(
+    state: State<'_, AppState>,
+    playlist_id_or_url: String,
+) -> Result<Vec<SpotifyTrack>, String> {
+    let cookie = state.spotify_cookie.read().await.clone();
+    fetch_spotify_playlist_tracks(
+        state.innertube.http_client(),
+        cookie.as_deref(),
+        &playlist_id_or_url,
+    )
+    .await
+}
+
+#[tauri::command]
+async fn discord_probe_ipc() -> Result<DiscordRpcStatus, String> {
+    tokio::task::spawn_blocking(probe_discord_ipc)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn discord_update_presence(
+    update: Option<DiscordPresenceUpdate>,
+) -> Result<DiscordRpcStatus, String> {
+    tokio::task::spawn_blocking(move || update_discord_presence_sync(update))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn scrobble_validate_listenbrainz(
+    state: State<'_, AppState>,
+    token: String,
+) -> Result<ScrobbleValidateResult, String> {
+    Ok(validate_listenbrainz_token(state.innertube.http_client(), &token).await)
+}
+
+#[tauri::command]
+async fn scrobble_validate_resonance(
+    state: State<'_, AppState>,
+    server: String,
+    username: String,
+    api_key: String,
+) -> Result<ScrobbleValidateResult, String> {
+    Ok(validate_resonance_server(state.innertube.http_client(), &server, &username, &api_key).await)
+}
+
+#[tauri::command]
+async fn scrobble_lastfm_auth(
+    state: State<'_, AppState>,
+    api_key: String,
+    secret: String,
+    username: String,
+    password: String,
+) -> Result<LastFmSessionResult, String> {
+    Ok(lastfm_get_mobile_session(
+        state.innertube.http_client(),
+        &api_key,
+        &secret,
+        &username,
+        &password,
+    )
+    .await)
+}
+
+#[tauri::command]
+async fn scrobble_dispatch(
+    state: State<'_, AppState>,
+    req: ScrobbleDispatchRequest,
+) -> Result<ScrobbleDispatchReport, String> {
+    let now_sec = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let client = state.innertube.http_client();
+    let mut errors = Vec::new();
+
+    if req.listenbrainz_enabled {
+        if let Some(tok) = req.listenbrainz_token.as_deref().filter(|s| !s.trim().is_empty()) {
+            if let Err(e) = submit_listenbrainz(
+                client,
+                tok,
+                &req.artist,
+                &req.title,
+                req.album.as_deref(),
+                req.duration_ms,
+                req.playing_now,
+                now_sec,
+            )
+            .await
+            {
+                errors.push(e);
+            }
+        }
+    }
+
+    if req.resonance_enabled {
+        if let (Some(srv), Some(user), Some(key)) = (
+            req.resonance_server.as_deref(),
+            req.resonance_username.as_deref(),
+            req.resonance_api_key.as_deref(),
+        ) {
+            if let Err(e) = submit_resonance(
+                client,
+                srv,
+                user,
+                key,
+                &req.artist,
+                &req.title,
+                req.album.as_deref(),
+                req.duration_ms,
+                req.playing_now,
+            )
+            .await
+            {
+                errors.push(e);
+            }
+        }
+    }
+
+    if req.lastfm_enabled {
+        if let (Some(ak), Some(sec), Some(sk)) = (
+            req.lastfm_api_key.as_deref(),
+            req.lastfm_secret.as_deref(),
+            req.lastfm_session_key.as_deref(),
+        ) {
+            if let Err(e) = submit_lastfm(
+                client,
+                ak,
+                sec,
+                sk,
+                &req.artist,
+                &req.title,
+                req.album.as_deref(),
+                req.duration_ms.map(|d| d / 1000),
+                req.playing_now,
+                now_sec,
+            )
+            .await
+            {
+                errors.push(e);
+            }
+        }
+    }
+
+    Ok(ScrobbleDispatchReport { errors })
 }
 
 #[tauri::command]
@@ -919,6 +1191,7 @@ pub fn run() {
         botguard: Arc::new(botguard),
         visitor_data: Arc::new(RwLock::new(None)),
         youtube_cookie: Arc::new(RwLock::new(None)),
+        spotify_cookie: Arc::new(RwLock::new(None)),
         account_profile: Arc::new(RwLock::new(None)),
         botguard_lock: Arc::new(Mutex::new(())),
     };
@@ -968,6 +1241,19 @@ pub fn run() {
             yt_mint_potoken,
             yt_resolve_and_proxy,
             source_test_addon,
+            spotify_session_status,
+            spotify_set_cookie,
+            spotify_open_signin,
+            spotify_complete_signin,
+            spotify_signout,
+            spotify_get_playlists,
+            spotify_get_playlist_tracks,
+            discord_probe_ipc,
+            discord_update_presence,
+            scrobble_validate_listenbrainz,
+            scrobble_validate_resonance,
+            scrobble_lastfm_auth,
+            scrobble_dispatch,
             lyrics_get,
             set_window_theme,
         ])

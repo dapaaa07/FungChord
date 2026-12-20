@@ -398,3 +398,118 @@ export const lyricsGet = (
 
 export const setWindowTheme = (dark: boolean) =>
   invoke<void>("set_window_theme", { dark });
+
+export interface SpotifySessionStatus {
+  connected: boolean;
+}
+
+export interface SpotifyPlaylist {
+  id: string;
+  name: string;
+  owner: string | null;
+  imageUrl: string | null;
+}
+
+export interface SpotifyTrack {
+  id: string;
+  title: string;
+  artist: string;
+  album: string | null;
+  durationMs: number;
+  imageUrl: string | null;
+}
+
+export interface DiscordRpcStatus {
+  connected: boolean;
+  mode: string;
+  message: string;
+}
+
+export interface DiscordPresenceUpdate {
+  title: string;
+  artist: string;
+  artworkUrl: string | null;
+  videoId: string | null;
+  positionMs: number;
+  durationMs: number | null;
+  qualityLabel: string | null;
+  isPlaying: boolean;
+  showButtons: boolean;
+}
+
+export interface ScrobbleValidateResult {
+  ok: boolean;
+  username: string | null;
+  message: string;
+}
+
+export interface LastFmSessionResult {
+  ok: boolean;
+  username: string;
+  sessionKey: string;
+  message: string;
+}
+
+export interface ScrobbleDispatchRequest {
+  artist: string;
+  title: string;
+  album: string | null;
+  durationMs: number | null;
+  playingNow: boolean;
+  listenbrainzEnabled: boolean;
+  listenbrainzToken: string | null;
+  resonanceEnabled: boolean;
+  resonanceServer: string | null;
+  resonanceUsername: string | null;
+  resonanceApiKey: string | null;
+  lastfmEnabled: boolean;
+  lastfmApiKey: string | null;
+  lastfmSecret: string | null;
+  lastfmSessionKey: string | null;
+}
+
+export const spotifySessionStatus = () =>
+  invoke<SpotifySessionStatus>("spotify_session_status");
+export const spotifySetCookie = (spDc: string) =>
+  invoke<SpotifySessionStatus>("spotify_set_cookie", { spDc });
+export const spotifyOpenSignin = () => invoke<void>("spotify_open_signin");
+export const spotifyCompleteSignin = () =>
+  invoke<SpotifySessionStatus>("spotify_complete_signin");
+export const spotifySignout = () =>
+  invoke<SpotifySessionStatus>("spotify_signout");
+export const spotifyGetPlaylists = () =>
+  invoke<SpotifyPlaylist[]>("spotify_get_playlists");
+export const spotifyGetPlaylistTracks = (playlistIdOrUrl: string) =>
+  invoke<SpotifyTrack[]>("spotify_get_playlist_tracks", { playlistIdOrUrl });
+
+export const discordProbeIpc = () =>
+  invoke<DiscordRpcStatus>("discord_probe_ipc");
+export const discordUpdatePresence = (update: DiscordPresenceUpdate | null) =>
+  invoke<DiscordRpcStatus>("discord_update_presence", { update });
+
+export const scrobbleValidateListenBrainz = (token: string) =>
+  invoke<ScrobbleValidateResult>("scrobble_validate_listenbrainz", { token });
+export const scrobbleValidateResonance = (
+  server: string,
+  username: string,
+  apiKey: string
+) =>
+  invoke<ScrobbleValidateResult>("scrobble_validate_resonance", {
+    server,
+    username,
+    apiKey,
+  });
+export const scrobbleLastFmAuth = (
+  apiKey: string,
+  secret: string,
+  username: string,
+  password: string
+) =>
+  invoke<LastFmSessionResult>("scrobble_lastfm_auth", {
+    apiKey,
+    secret,
+    username,
+    password,
+  });
+export const scrobbleDispatch = (req: ScrobbleDispatchRequest) =>
+  invoke<{ errors: string[] }>("scrobble_dispatch", { req });

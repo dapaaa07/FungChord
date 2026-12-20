@@ -405,3 +405,15 @@ export const TrashIcon: Component<IconProps> = (p) => (
     <path d="M14 11v6" />
   </svg>
 );
+
+export const DiscordIcon: Component<IconProps> = (p) => (
+  <svg width={p.size ?? 17} height={p.size ?? 17} viewBox="0 0 24 24" fill="currentColor" class={p.class}>
+    <path d="M19.27 5.33A18 18 0 0 0 14.84 4c-.2.35-.43.82-.58 1.2a16.6 16.6 0 0 0-4.52 0A12 12 0 0 0 9.15 4a18.1 18.1 0 0 0-4.43 1.34C1.92 9.5 1.16 13.55 1.54 17.54a18.2 18.2 0 0 0 5.44 2.74c.44-.6.83-1.23 1.16-1.9-.64-.24-1.25-.53-1.82-.87.15-.11.3-.23.44-.35 3.51 1.62 7.33 1.62 10.8 0 .14.12.29.24.44.35-.57.34-1.18.63-1.82.87.33.67.72 1.3 1.16 1.9a18.1 18.1 0 0 0 5.44-2.74c.45-4.63-.77-8.65-3.22-12.21ZM8.68 15.1c-1.06 0-1.94-.97-1.94-2.16 0-1.2.86-2.17 1.94-2.17 1.09 0 1.95.98 1.94 2.17 0 1.19-.85 2.16-1.94 2.16Zm6.64 0c-1.06 0-1.94-.97-1.94-2.16 0-1.2.86-2.17 1.94-2.17 1.09 0 1.95.98 1.94 2.17 0 1.19-.85 2.16-1.94 2.16Z" />
+  </svg>
+);
+
+export const CloudIcon: Component<IconProps> = (p) => (
+  <svg width={p.size ?? 17} height={p.size ?? 17} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class={p.class}>
+    <path d="M17.5 19H7a4.5 4.5 0 0 1-.4-9A5.5 5.5 0 0 1 17.3 9.2 3.8 3.8 0 0 1 17.5 19Z" />
+  </svg>
+);

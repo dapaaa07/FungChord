@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo } from "solid-js";
+import { For, Show, createEffect, createMemo, onCleanup } from "solid-js";
 import type { LyricsResult } from "../lib/tauri";
 
 interface LyricsViewProps {
@@ -12,6 +12,59 @@ interface LyricsViewProps {
 export function LyricsView(props: LyricsViewProps) {
   let containerRef: HTMLDivElement | undefined;
   let lastScrolledIndex = -1;
+  let scrollAnimRaf: number | undefined;
+  let manualScrollUntil = 0;
+
+  const isReducedMotion = () => {
+    const root = document.documentElement;
+    return (
+      root.getAttribute("data-reduce-motion") === "1" ||
+      root.getAttribute("data-potato-mode") === "1"
+    );
+  };
+
+  const smoothScrollToTarget = (targetTop: number) => {
+    if (!containerRef) return;
+    if (isReducedMotion()) {
+      containerRef.scrollTop = targetTop;
+      return;
+    }
+
+    if (scrollAnimRaf !== undefined) {
+      cancelAnimationFrame(scrollAnimRaf);
+      scrollAnimRaf = undefined;
+    }
+
+    const startTop = containerRef.scrollTop;
+    const distance = targetTop - startTop;
+    if (Math.abs(distance) < 1) return;
+
+    const startTime = performance.now();
+    // Fluid Apple-like spring deceleration (~520ms)
+    const durationMs = Math.min(640, Math.max(360, Math.abs(distance) * 1.15));
+
+    const easeOutQuint = (t: number) => 1 - Math.pow(1 - t, 4.2);
+
+    const step = (now: number) => {
+      if (!containerRef) return;
+      const elapsed = now - startTime;
+      const progress = Math.min(1, elapsed / durationMs);
+      containerRef.scrollTop = startTop + distance * easeOutQuint(progress);
+      if (progress < 1) {
+        scrollAnimRaf = requestAnimationFrame(step);
+      } else {
+        scrollAnimRaf = undefined;
+      }
+    };
+
+    scrollAnimRaf = requestAnimationFrame(step);
+  };
+
+  onCleanup(() => {
+    if (scrollAnimRaf !== undefined) {
+      cancelAnimationFrame(scrollAnimRaf);
+    }
+  });
 
   const activeIndex = createMemo(() => {
     const lines = props.lyrics?.lines;
@@ -19,7 +72,7 @@ export function LyricsView(props: LyricsViewProps) {
     const pos = props.positionMs;
     let idx = -1;
     for (let i = 0; i < lines.length; i++) {
-      if (lines[i].timeMs <= pos + 180) {
+      if (lines[i].timeMs <= pos + 200) {
         idx = i;
       } else {
         break;
@@ -29,16 +82,31 @@ export function LyricsView(props: LyricsViewProps) {
   });
 
   createEffect(() => {
+    // Reset scroll tracker when track/lyrics payload changes
+    props.lyrics;
+    lastScrolledIndex = -1;
+    manualScrollUntil = 0;
+  });
+
+  createEffect(() => {
     const idx = activeIndex();
     if (idx < 0 || idx === lastScrolledIndex || !containerRef) return;
     lastScrolledIndex = idx;
+    if (Date.now() < manualScrollUntil) return;
+
     const el = containerRef.querySelector<HTMLElement>(`[data-lyric-idx="${idx}"]`);
-    if (el) {
-      el.scrollIntoView({
-        behavior: "smooth",
-        block: "center",
-      });
-    }
+    if (!el) return;
+
+    const anchorRatio = props.variant === "fullscreen" ? 0.38 : 0.42;
+    const containerRect = containerRef.getBoundingClientRect();
+    const elRect = el.getBoundingClientRect();
+    const offsetInside = elRect.top - containerRect.top + containerRef.scrollTop;
+    const maxScroll = Math.max(0, containerRef.scrollHeight - containerRef.clientHeight);
+    const targetTop = Math.min(
+      maxScroll,
+      Math.max(0, offsetInside - containerRef.clientHeight * anchorRatio + el.offsetHeight * 0.5)
+    );
+    smoothScrollToTarget(targetTop);
   });
 
   return (
@@ -49,6 +117,9 @@ export function LyricsView(props: LyricsViewProps) {
           : "lyrics-stage lyrics-stage-panel"
       }
       ref={containerRef}
+      onWheel={() => {
+        manualScrollUntil = Date.now() + 2600;
+      }}
     >
       <Show when={props.loading}>
         <div class="lyrics-empty">
@@ -81,8 +152,14 @@ export function LyricsView(props: LyricsViewProps) {
         <div class="lyrics-lines">
           <For each={props.lyrics?.lines ?? []}>
             {(line, idx) => {
+              const dist = () => {
+                const a = activeIndex();
+                return a < 0 ? 3 : Math.abs(idx() - a);
+              };
               const isActive = () => idx() === activeIndex();
               const isPast = () => idx() < activeIndex();
+              const isNear = () => dist() === 1;
+              const isFar = () => dist() >= 3;
               return (
                 <button
                   type="button"
@@ -91,8 +168,13 @@ export function LyricsView(props: LyricsViewProps) {
                     "lyric-line": true,
                     active: isActive(),
                     past: isPast(),
+                    near: isNear(),
+                    far: isFar(),
                   }}
-                  onClick={() => props.onSeekMs(line.timeMs)}
+                  onClick={() => {
+                    manualScrollUntil = 0;
+                    props.onSeekMs(line.timeMs);
+                  }}
                   title="Jump to this line"
                 >
                   {line.text || "..."}

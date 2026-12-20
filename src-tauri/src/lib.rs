@@ -805,6 +805,78 @@ fn append_pot_param(raw_url: &str, pot: Option<&str>) -> String {
     format!("{raw_url}{sep}pot={token}")
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PerfTrimResult {
+    potato_mode: bool,
+    cleared_stream_tickets: usize,
+    botguard_closed: bool,
+    working_set_trimmed: bool,
+}
+
+#[cfg(target_os = "windows")]
+fn trim_windows_working_set() -> bool {
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> isize;
+        fn SetProcessWorkingSetSize(
+            h_process: isize,
+            dw_minimum_working_set_size: usize,
+            dw_maximum_working_set_size: usize,
+        ) -> i32;
+    }
+    unsafe { SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX) != 0 }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn trim_windows_working_set() -> bool {
+    false
+}
+
+#[tauri::command]
+async fn perf_apply_mode(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    potato_mode: bool,
+    dark_theme: Option<bool>,
+) -> Result<PerfTrimResult, String> {
+    let cleared_stream_tickets = state
+        .stream_proxy
+        .trim_old(if potato_mode { 1 } else { 12 })
+        .await;
+
+    let mut botguard_closed = false;
+    if potato_mode {
+        if let Some(bg) = app.get_webview_window("botguard") {
+            let _ = bg.close();
+            botguard_closed = true;
+        }
+        state.botguard.reset().await;
+    }
+
+    #[cfg(target_os = "windows")]
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window_vibrancy::clear_mica(&window);
+        if !potato_mode {
+            let _ = window_vibrancy::apply_mica(&window, Some(dark_theme.unwrap_or(true)));
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = dark_theme;
+
+    let working_set_trimmed = if potato_mode {
+        trim_windows_working_set()
+    } else {
+        false
+    };
+
+    Ok(PerfTrimResult {
+        potato_mode,
+        cleared_stream_tickets,
+        botguard_closed,
+        working_set_trimmed,
+    })
+}
+
 #[tauri::command]
 async fn source_test_addon(
     state: State<'_, AppState>,
@@ -828,10 +900,21 @@ async fn yt_resolve_and_proxy(
     jiosaavn_enabled: Option<bool>,
     addons: Option<Vec<AddonSourceConfig>>,
     spatial_enabled: Option<bool>,
+    potato_mode: Option<bool>,
 ) -> Result<YtResolvedPlayback, String> {
+    let potato = potato_mode.unwrap_or(false);
+    let _ = state.stream_proxy.trim_old(if potato { 1 } else { 12 }).await;
     let quality_tier = quality.unwrap_or(AudioQuality::Lossless);
-    let saavn_on = jiosaavn_enabled.unwrap_or(true);
-    let spatial = spatial_enabled.unwrap_or(false);
+    let saavn_on = if potato {
+        false
+    } else {
+        jiosaavn_enabled.unwrap_or(true)
+    };
+    let spatial = if potato {
+        false
+    } else {
+        spatial_enabled.unwrap_or(false)
+    };
     let active_addons: Vec<AddonSourceConfig> = addons
         .unwrap_or_default()
         .into_iter()
@@ -843,8 +926,8 @@ async fn yt_resolve_and_proxy(
     let ext_start = std::time::Instant::now();
     let mut fallback_reason: Option<String> = None;
 
-    if !track_title.is_empty() {
-        // 1. Addons (checked only when AudioQuality == Lossless)
+    if !track_title.is_empty() && !potato {
+        // 1. Addons (checked only when AudioQuality == Lossless and not in Potato Mode)
         if quality_tier.allows_addons() && !active_addons.is_empty() {
             for addon in &active_addons {
                 if let Some(ext) = resolve_from_addon(
@@ -1040,7 +1123,7 @@ async fn yt_resolve_and_proxy(
         None
     };
 
-    let best_audio = if quality_tier == AudioQuality::Low {
+    let best_audio = if quality_tier == AudioQuality::Low || potato {
         player
             .audio_formats
             .iter()
@@ -1119,22 +1202,26 @@ async fn yt_resolve_and_proxy(
         })
         .or_else(|| player.video_formats.iter().find(|f| f.direct_url.is_some()));
 
-    let proxied_video_url = match best_video.and_then(|f| f.direct_url.as_ref()) {
-        Some(raw) => {
-            let content_type = best_video
-                .map(|f| f.mime_type.split(';').next().unwrap_or("video/mp4").to_string());
-            Some(
-                state
-                    .stream_proxy
-                    .register(ProxyStreamSpec {
-                        url: append_pot_param(raw, pot_query),
-                        headers: player.media_headers.clone(),
-                        content_type,
-                    })
-                    .await,
-            )
+    let proxied_video_url = if potato {
+        None
+    } else {
+        match best_video.and_then(|f| f.direct_url.as_ref()) {
+            Some(raw) => {
+                let content_type = best_video
+                    .map(|f| f.mime_type.split(';').next().unwrap_or("video/mp4").to_string());
+                Some(
+                    state
+                        .stream_proxy
+                        .register(ProxyStreamSpec {
+                            url: append_pot_param(raw, pot_query),
+                            headers: player.media_headers.clone(),
+                            content_type,
+                        })
+                        .await,
+                )
+            }
+            None => None,
         }
-        None => None,
     };
 
     Ok(YtResolvedPlayback {
@@ -1240,6 +1327,7 @@ pub fn run() {
             yt_browse_category_tracks,
             yt_mint_potoken,
             yt_resolve_and_proxy,
+            perf_apply_mode,
             source_test_addon,
             spotify_session_status,
             spotify_set_cookie,

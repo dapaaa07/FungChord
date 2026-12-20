@@ -2,6 +2,7 @@ import { For, Show, createEffect, createSignal, onCleanup, onMount } from "solid
 import { FullscreenPlayer, type FullscreenLayoutMode } from "./components/FullscreenPlayer";
 import {
   BitChordLogoIcon,
+  BlendContrastIcon,
   CheckIcon,
   ChevronDownIcon,
   ChevronLeftIcon,
@@ -10,6 +11,7 @@ import {
   DatabaseIcon,
   DiscordIcon,
   DownloadIcon,
+  DropletBlurIcon,
   ExpandIcon,
   FungChordLogoIcon,
   GaugeIcon,
@@ -37,6 +39,7 @@ import {
   QueueIcon,
   RadioIcon,
   RefreshIcon,
+  RunnerMotionIcon,
   SearchIcon,
   SettingsIcon,
   ShuffleIcon,
@@ -51,6 +54,7 @@ import {
   VolumeIcon,
   WaveformIcon,
   WifiWaveIcon,
+  ZapBoltIcon,
 } from "./components/Icons";
 import { LyricsView } from "./components/LyricsView";
 import {
@@ -76,6 +80,7 @@ import {
   type LyricsResult,
   type MoodGenreSection,
   type MoodGenreTile,
+  type PerfTrimResult,
   type PlayerClientProfile,
   type SearchFilter,
   type SearchSuggestionsResult,
@@ -99,6 +104,7 @@ import {
   getEngineStatus,
   listAudioDevices,
   lyricsGet,
+  perfApplyMode,
   probeLocalAudio,
   scrobbleDispatch,
   scrobbleLastFmAuth,
@@ -527,6 +533,21 @@ export function App() {
   const [lastFmPassword, setLastFmPassword] = createSignal("");
   const [lastFmMsg, setLastFmMsg] = createSignal("");
 
+  // Performance & Potato Mode MVP
+  const [reduceAnimation, setReduceAnimation] = createSignal(
+    localStorage.getItem("bitchord_perf_reduce_motion") === "1"
+  );
+  const [reduceBlur, setReduceBlur] = createSignal(
+    localStorage.getItem("bitchord_perf_reduce_blur") === "1"
+  );
+  const [disableBlend, setDisableBlend] = createSignal(
+    localStorage.getItem("bitchord_perf_disable_blend") === "1"
+  );
+  const [potatoMode, setPotatoMode] = createSignal(
+    localStorage.getItem("bitchord_perf_potato_mode") === "1"
+  );
+  const [perfTrimInfo, setPerfTrimInfo] = createSignal<PerfTrimResult | null>(null);
+
   let prevWasPlaying = false;
   let manualStopLock = false;
   let advancingAuto = false;
@@ -823,8 +844,47 @@ export function App() {
     const t = theme();
     document.documentElement.setAttribute("data-theme", t);
     localStorage.setItem("bitchord_theme", t);
-    setWindowTheme(t !== "light").catch(() => {});
+    if (!potatoMode()) {
+      setWindowTheme(t !== "light").catch(() => {});
+    }
   });
+
+  createEffect(() => {
+    const potato = potatoMode();
+    const motion = reduceAnimation() || potato;
+    const blur = reduceBlur() || potato;
+    const blend = disableBlend() || potato;
+    const root = document.documentElement;
+    root.setAttribute("data-reduce-motion", motion ? "1" : "0");
+    root.setAttribute("data-reduce-blur", blur ? "1" : "0");
+    root.setAttribute("data-disable-blend", blend ? "1" : "0");
+    root.setAttribute("data-potato-mode", potato ? "1" : "0");
+    if (blend) {
+      setArtistDominantRgb(null);
+    }
+  });
+
+  const applyPotatoMode = async (next: boolean) => {
+    setPotatoMode(next);
+    localStorage.setItem("bitchord_perf_potato_mode", next ? "1" : "0");
+    if (next) {
+      // Aggressive frontend RAM/DOM cache trim
+      setLiveSuggestions({ queries: [], items: [] });
+      if (page() !== "search") {
+        setSearchResults([]);
+      }
+      if (page() !== "artist") {
+        setArtistData(null);
+      }
+      setQueue((q) => q.slice(0, 20));
+    }
+    try {
+      const res = await perfApplyMode(next, theme() !== "light");
+      setPerfTrimInfo(res);
+    } catch {
+      // non-fatal
+    }
+  };
 
   const loadHome = async () => {
     setHomeLoading(true);
@@ -930,7 +990,7 @@ export function App() {
       shelves: [],
     });
 
-    if (fallbackAvatar) {
+    if (fallbackAvatar && !(disableBlend() || potatoMode())) {
       void extractDominantColor(fallbackAvatar, fetchArtworkDataUrl).then((rgb) => {
         if (rgb) setArtistDominantRgb(rgb);
       });
@@ -954,7 +1014,7 @@ export function App() {
           bannerUrl: resolvedBanner,
         });
         const sampleSrc = resolvedAvatar || resolvedBanner;
-        if (sampleSrc) {
+        if (sampleSrc && !(disableBlend() || potatoMode())) {
           void extractDominantColor(sampleSrc, fetchArtworkDataUrl).then((rgb) => {
             if (rgb) setArtistDominantRgb(rgb);
           });
@@ -973,7 +1033,7 @@ export function App() {
           topSongs: hits.filter((h) => Boolean(h.videoId)).slice(0, 9),
           shelves: [],
         });
-        if (thumb) {
+        if (thumb && !(disableBlend() || potatoMode())) {
           void extractDominantColor(thumb, fetchArtworkDataUrl).then((rgb) => {
             if (rgb) setArtistDominantRgb(rgb);
           });
@@ -1172,6 +1232,7 @@ export function App() {
           jiosaavnEnabled: jiosaavnEnabled(),
           addons: addonSources(),
           spatialEnabled: dsp().spatialEnabled,
+          potatoMode: potatoMode(),
         }
       );
       setResolvedPlayback(resolved);
@@ -1364,6 +1425,10 @@ export function App() {
         const dr = await discordProbeIpc();
         setDiscordStatus(dr);
       }
+      if (potatoMode()) {
+        const res = await perfApplyMode(true, theme() !== "light");
+        setPerfTrimInfo(res);
+      }
     } catch (e) {
       setStatusError(String(e));
     }
@@ -1373,9 +1438,17 @@ export function App() {
     void loadSearchBrowse(ytSignedIn());
 
     let lastStatFlushAt = Date.now();
+    let lastTickAt = Date.now();
     let pendingSecs = 0;
+    let pollTimeoutId: number | undefined;
+    let disposed = false;
 
-    const timer = window.setInterval(async () => {
+    const tick = async () => {
+      if (disposed) return;
+      const nowTick = Date.now();
+      const elapsedSec = Math.min(2, Math.max(0.1, (nowTick - lastTickAt) / 1000));
+      lastTickAt = nowTick;
+
       try {
         const next = await audioGetState();
         const isActivelyPlaying = next.isPlaying && !next.isPaused;
@@ -1385,7 +1458,7 @@ export function App() {
         setAudioState(next);
 
         if (isActivelyPlaying && !next.isBuffering) {
-          pendingSecs += 0.28;
+          pendingSecs += elapsedSec;
           const now = Date.now();
           if (now - lastStatFlushAt >= 3000 && pendingSecs >= 1) {
             const delta = Math.floor(pendingSecs);
@@ -1458,6 +1531,7 @@ export function App() {
                   jiosaavnEnabled: false,
                   addons: [],
                   spatialEnabled: dsp().spatialEnabled,
+                  potatoMode: potatoMode(),
                 }
               );
               setResolvedPlayback(fallbackRes);
@@ -1498,8 +1572,14 @@ export function App() {
         }
       } catch {
         // Ignore transient poll glitches while audio worker switches
+      } finally {
+        if (!disposed) {
+          pollTimeoutId = window.setTimeout(() => void tick(), potatoMode() ? 950 : 280);
+        }
       }
-    }, 280);
+    };
+
+    pollTimeoutId = window.setTimeout(() => void tick(), potatoMode() ? 950 : 280);
 
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -1563,7 +1643,8 @@ export function App() {
 
     window.addEventListener("keydown", onKeyDown);
     onCleanup(() => {
-      window.clearInterval(timer);
+      disposed = true;
+      if (pollTimeoutId !== undefined) window.clearTimeout(pollTimeoutId);
       if (suggestionTimer !== undefined) window.clearTimeout(suggestionTimer);
       window.removeEventListener("keydown", onKeyDown);
     });
@@ -4442,7 +4523,7 @@ export function App() {
                           </button>
                         </Show>
 
-                        <Show when={matches("Performance Rust Engine")}>
+                        <Show when={matches("Performance Potato Mode Reduce animation blur blend RAM cache")}>
                           <button
                             type="button"
                             class="settings-row"
@@ -4452,6 +4533,9 @@ export function App() {
                             <div class="settings-row-text">
                               <div class="settings-row-title">Performance</div>
                             </div>
+                            <Show when={potatoMode()}>
+                              <span class="settings-row-value">Potato Mode</span>
+                            </Show>
                             <ChevronRightIcon size={15} class="settings-chevron" />
                           </button>
                         </Show>
@@ -5477,6 +5561,152 @@ export function App() {
                     </Show>
 
                     <Show when={sec() === "Performance"}>
+                      <div class="settings-group-card">
+                        <div
+                          class="settings-row"
+                          onClick={() => {
+                            if (potatoMode()) return;
+                            const next = !reduceAnimation();
+                            setReduceAnimation(next);
+                            localStorage.setItem("bitchord_perf_reduce_motion", next ? "1" : "0");
+                          }}
+                        >
+                          <span class="settings-row-icon"><RunnerMotionIcon size={17} /></span>
+                          <div class="settings-row-text">
+                            <div class="settings-row-title">Reduce animation</div>
+                            <div class="settings-row-sub">
+                              Limit interface motion and transitions.
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={reduceAnimation() || potatoMode()}
+                            disabled={potatoMode()}
+                            classList={{
+                              "settings-switch": true,
+                              on: reduceAnimation() || potatoMode(),
+                            }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (potatoMode()) return;
+                              const next = !reduceAnimation();
+                              setReduceAnimation(next);
+                              localStorage.setItem("bitchord_perf_reduce_motion", next ? "1" : "0");
+                            }}
+                          />
+                        </div>
+
+                        <div
+                          class="settings-row"
+                          onClick={() => {
+                            if (potatoMode()) return;
+                            const next = !reduceBlur();
+                            setReduceBlur(next);
+                            localStorage.setItem("bitchord_perf_reduce_blur", next ? "1" : "0");
+                          }}
+                        >
+                          <span class="settings-row-icon"><DropletBlurIcon size={17} /></span>
+                          <div class="settings-row-text">
+                            <div class="settings-row-title">Reduce Blur</div>
+                            <div class="settings-row-sub">
+                              Turn off blur effects across the interface for a lighter, more responsive experience.
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={reduceBlur() || potatoMode()}
+                            disabled={potatoMode()}
+                            classList={{
+                              "settings-switch": true,
+                              on: reduceBlur() || potatoMode(),
+                            }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (potatoMode()) return;
+                              const next = !reduceBlur();
+                              setReduceBlur(next);
+                              localStorage.setItem("bitchord_perf_reduce_blur", next ? "1" : "0");
+                            }}
+                          />
+                        </div>
+
+                        <div
+                          class="settings-row"
+                          onClick={() => {
+                            if (potatoMode()) return;
+                            const next = !disableBlend();
+                            setDisableBlend(next);
+                            localStorage.setItem("bitchord_perf_disable_blend", next ? "1" : "0");
+                          }}
+                        >
+                          <span class="settings-row-icon"><BlendContrastIcon size={17} /></span>
+                          <div class="settings-row-text">
+                            <div class="settings-row-title">Disable blend effects</div>
+                            <div class="settings-row-sub">
+                              Shows player icons, text and dark menus in plain white instead of tinting them with the artwork.
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={disableBlend() || potatoMode()}
+                            disabled={potatoMode()}
+                            classList={{
+                              "settings-switch": true,
+                              on: disableBlend() || potatoMode(),
+                            }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (potatoMode()) return;
+                              const next = !disableBlend();
+                              setDisableBlend(next);
+                              localStorage.setItem("bitchord_perf_disable_blend", next ? "1" : "0");
+                            }}
+                          />
+                        </div>
+
+                        <div
+                          class="settings-row"
+                          onClick={() => void applyPotatoMode(!potatoMode())}
+                        >
+                          <span class="settings-row-icon"><ZapBoltIcon size={17} /></span>
+                          <div class="settings-row-text">
+                            <div class="settings-row-title">
+                              Potato Mode
+                              <span class="perf-mvp-badge">MVP</span>
+                            </div>
+                            <div class="settings-row-sub">
+                              Extreme performance: turns off all animations, liquid glass &amp; artwork tinting, trims RAM/proxy caches, throttles background polling, and locks lightweight fast streaming.
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={potatoMode()}
+                            classList={{ "settings-switch": true, on: potatoMode() }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void applyPotatoMode(!potatoMode());
+                            }}
+                          />
+                        </div>
+                      </div>
+
+                      <Show when={potatoMode() && perfTrimInfo()}>
+                        {(info) => (
+                          <p class="settings-note">
+                            Potato Mode active · Polling 950ms · Lightweight AAC stream ·{" "}
+                            {info().botguardClosed ? "BotGuard WebView freed · " : ""}
+                            {info().clearedStreamTickets > 0
+                              ? `${info().clearedStreamTickets} stale stream tickets freed · `
+                              : ""}
+                            {info().workingSetTrimmed ? "Windows RAM working set trimmed" : "RAM & GPU layers minimized"}
+                          </p>
+                        )}
+                      </Show>
+
                       <div class="astra-card">
                         <h3>FungChord Rust Engine Telemetry</h3>
                         <div class="kv-row">

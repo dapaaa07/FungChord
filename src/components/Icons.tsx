@@ -417,3 +417,32 @@ export const CloudIcon: Component<IconProps> = (p) => (
     <path d="M17.5 19H7a4.5 4.5 0 0 1-.4-9A5.5 5.5 0 0 1 17.3 9.2 3.8 3.8 0 0 1 17.5 19Z" />
   </svg>
 );
+
+export const RunnerMotionIcon: Component<IconProps> = (p) => (
+  <svg width={p.size ?? 17} height={p.size ?? 17} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class={p.class}>
+    <circle cx="14.5" cy="5.5" r="2" />
+    <path d="M3 9h5M2 13h4M4 17h3" />
+    <path d="M10.5 10.5 14 9l2.5 3 3-1" />
+    <path d="M13.5 12 11 17l-2.5 3" />
+    <path d="M14.5 14.5 17 19" />
+  </svg>
+);
+
+export const DropletBlurIcon: Component<IconProps> = (p) => (
+  <svg width={p.size ?? 17} height={p.size ?? 17} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class={p.class}>
+    <path d="M12 2.8c3.6 4.4 6 8 6 11.2a6 6 0 1 1-12 0c0-3.2 2.4-6.8 6-11.2Z" />
+  </svg>
+);
+
+export const BlendContrastIcon: Component<IconProps> = (p) => (
+  <svg width={p.size ?? 17} height={p.size ?? 17} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" class={p.class}>
+    <circle cx="9.5" cy="12" r="6" />
+    <circle cx="14.5" cy="12" r="6" />
+  </svg>
+);
+
+export const ZapBoltIcon: Component<IconProps> = (p) => (
+  <svg width={p.size ?? 17} height={p.size ?? 17} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class={p.class}>
+    <polygon points="13 2 4.5 13.5 11.5 13.5 10.5 22 19.5 10 12.5 10 13 2" />
+  </svg>
+);

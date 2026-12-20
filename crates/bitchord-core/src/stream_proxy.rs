@@ -95,6 +95,29 @@ impl StreamProxy {
     pub async fn unregister(&self, id: &str) {
         self.streams.write().await.remove(id);
     }
+
+    /// Removes older proxy stream tickets, keeping only the `keep_latest` most recent entries
+    /// so long playback sessions stay flat in memory.
+    pub async fn trim_old(&self, keep_latest: usize) -> usize {
+        let mut guard = self.streams.write().await;
+        if guard.len() <= keep_latest {
+            return 0;
+        }
+        let mut ids: Vec<u64> = guard
+            .keys()
+            .filter_map(|k| k.parse::<u64>().ok())
+            .collect();
+        ids.sort_unstable();
+        let to_remove = ids.len().saturating_sub(keep_latest);
+        let mut removed = 0usize;
+        for id_num in ids.into_iter().take(to_remove) {
+            if guard.remove(&id_num.to_string()).is_some() {
+                removed += 1;
+            }
+        }
+        guard.shrink_to_fit();
+        removed
+    }
 }
 
 impl Drop for StreamProxy {
@@ -351,5 +374,27 @@ mod tests {
         assert_eq!(range_resp.status(), StatusCode::PARTIAL_CONTENT);
         let got_tail = range_resp.bytes().await.unwrap();
         assert_eq!(got_tail.as_ref(), &payload[1000..]);
+    }
+
+    #[tokio::test]
+    async fn trim_old_keeps_most_recent_stream_tickets() {
+        let proxy = StreamProxy::start().await.unwrap();
+        let spec = || ProxyStreamSpec {
+            url: "https://example.com/audio.mp4".to_string(),
+            headers: HashMap::new(),
+            content_type: Some("audio/mp4".to_string()),
+        };
+        let u1 = proxy.register(spec()).await;
+        let _u2 = proxy.register(spec()).await;
+        let u3 = proxy.register(spec()).await;
+
+        let removed = proxy.trim_old(1).await;
+        assert_eq!(removed, 2);
+
+        let id1 = u1.rsplit('/').next().unwrap();
+        let id3 = u3.rsplit('/').next().unwrap();
+        let guard = proxy.streams.read().await;
+        assert!(!guard.contains_key(id1));
+        assert!(guard.contains_key(id3));
     }
 }

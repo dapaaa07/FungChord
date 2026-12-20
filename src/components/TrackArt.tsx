@@ -11,8 +11,13 @@ interface TrackArtProps {
 }
 
 export function TrackArt(props: TrackArtProps) {
+  const effectiveSize = () => {
+    const potato = document.documentElement.getAttribute("data-potato-mode") === "1";
+    const req = props.size ?? 360;
+    return potato ? Math.min(req, 120) : req;
+  };
   const candidates = createMemo(() =>
-    artworkCandidates(props.url, props.videoId, props.size ?? 360)
+    artworkCandidates(props.url, props.videoId, effectiveSize())
   );
   const [attempt, setAttempt] = createSignal(0);
 
@@ -55,6 +60,7 @@ export function TrackArt(props: TrackArtProps) {
         src={activeSrc()!}
         alt=""
         loading={props.loading ?? "lazy"}
+        decoding="async"
         referrerPolicy="no-referrer"
         onError={() => setAttempt((a) => a + 1)}
       />

@@ -3705,3 +3705,90 @@ input[type="search"] {
     transform: rotate(360deg);
   }
 }
+
+/* ── Performance Flags: Reduce Animation / Reduce Blur / Disable Blend / Potato Mode ── */
+.perf-mvp-badge {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 8px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  background: rgba(250, 204, 21, 0.16);
+  color: #facc15;
+  border: 1px solid rgba(250, 204, 21, 0.35);
+  vertical-align: middle;
+}
+
+:root[data-reduce-motion="1"] *,
+:root[data-reduce-motion="1"] *::before,
+:root[data-reduce-motion="1"] *::after,
+:root[data-potato-mode="1"] *,
+:root[data-potato-mode="1"] *::before,
+:root[data-potato-mode="1"] *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+  scroll-behavior: auto !important;
+}
+
+:root[data-reduce-blur="1"],
+:root[data-potato-mode="1"] {
+  --liquid-topbar-bg: rgba(16, 16, 18, 0.98);
+  --liquid-glass-bg: rgba(22, 22, 25, 0.98);
+  --glass-strong: #17171a;
+  --sidebar-bg: #111114;
+}
+
+:root[data-reduce-blur="1"][data-theme="light"],
+:root[data-potato-mode="1"][data-theme="light"] {
+  --liquid-topbar-bg: #f4f4f6;
+  --liquid-glass-bg: #ffffff;
+  --glass-strong: #ffffff;
+  --sidebar-bg: #ededf0;
+}
+
+:root[data-reduce-blur="1"] *,
+:root[data-potato-mode="1"] * {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+:root[data-disable-blend="1"],
+:root[data-potato-mode="1"] {
+  --nav-accent: #ffffff;
+  --artist-dynamic-bg: transparent;
+}
+
+:root[data-disable-blend="1"][data-theme="light"],
+:root[data-potato-mode="1"][data-theme="light"] {
+  --nav-accent: #111114;
+}
+
+:root[data-disable-blend="1"] *,
+:root[data-potato-mode="1"] * {
+  mix-blend-mode: normal !important;
+}
+
+:root[data-disable-blend="1"] .artist-hero-backdrop,
+:root[data-disable-blend="1"] .artist-blurred-bg,
+:root[data-potato-mode="1"] .artist-hero-backdrop,
+:root[data-potato-mode="1"] .artist-blurred-bg,
+:root[data-potato-mode="1"] .fullscreen-ambient-layer {
+  background-image: none !important;
+  filter: none !important;
+  opacity: 0 !important;
+}
+
+:root[data-potato-mode="1"] * {
+  box-shadow: none !important;
+  text-shadow: none !important;
+}
+
+:root[data-potato-mode="1"] .track-card:hover,
+:root[data-potato-mode="1"] .matrix-row:hover,
+:root[data-potato-mode="1"] .pill-btn:hover {
+  transform: none !important;
+}

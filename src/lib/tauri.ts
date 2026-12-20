@@ -370,6 +370,7 @@ export const ytResolveAndProxy = (
     jiosaavnEnabled?: boolean;
     addons?: AddonSourceConfig[];
     spatialEnabled?: boolean;
+    potatoMode?: boolean;
   }
 ) =>
   invoke<YtResolvedPlayback>("yt_resolve_and_proxy", {
@@ -383,6 +384,20 @@ export const ytResolveAndProxy = (
     jiosaavnEnabled: options?.jiosaavnEnabled ?? true,
     addons: options?.addons ?? [],
     spatialEnabled: options?.spatialEnabled ?? false,
+    potatoMode: options?.potatoMode ?? false,
+  });
+
+export interface PerfTrimResult {
+  potatoMode: boolean;
+  clearedStreamTickets: number;
+  botguardClosed: boolean;
+  workingSetTrimmed: boolean;
+}
+
+export const perfApplyMode = (potatoMode: boolean, darkTheme?: boolean) =>
+  invoke<PerfTrimResult>("perf_apply_mode", {
+    potatoMode,
+    darkTheme: darkTheme ?? null,
   });
 
 export const lyricsGet = (

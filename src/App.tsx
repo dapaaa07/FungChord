@@ -91,6 +91,7 @@ import {
   type SearchTrackResult,
   type SongCacheStats,
   type SpotifyPlaylist,
+  type SpotifyTrack,
   type TrackProbeResult,
   type YtResolvedPlayback,
   audioGetDsp,
@@ -499,6 +500,10 @@ export function App() {
   const [spotifyPlaylists, setSpotifyPlaylists] = createSignal<SpotifyPlaylist[]>([]);
   const [spotifyLoading, setSpotifyLoading] = createSignal(false);
   const [spotifyMsg, setSpotifyMsg] = createSignal("");
+  const [selectedSpotifyPlaylist, setSelectedSpotifyPlaylist] =
+    createSignal<SpotifyPlaylist | null>(null);
+  const [selectedSpotifyTracks, setSelectedSpotifyTracks] = createSignal<SpotifyTrack[]>([]);
+  const [spotifyPlaylistLoading, setSpotifyPlaylistLoading] = createSignal(false);
 
   const [discordEnabled, setDiscordEnabled] = createSignal(
     localStorage.getItem("bitchord_discord_enabled") === "1"
@@ -647,6 +652,45 @@ export function App() {
       setSongCacheStats(await storageGetSongCacheStats());
     } catch {
       // ignore
+    }
+  };
+
+  const openSpotifyPlaylist = async (pl: SpotifyPlaylist) => {
+    setSelectedPlaylistId(null);
+    setSelectedSpotifyPlaylist(pl);
+    setLibraryTab("playlists");
+    navigate("library");
+    setSpotifyPlaylistLoading(true);
+    try {
+      const tracks = await spotifyGetPlaylistTracks(pl.id);
+      setSelectedSpotifyTracks(tracks);
+    } catch (e) {
+      setStatusError(String(e));
+      setSelectedSpotifyTracks([]);
+    } finally {
+      setSpotifyPlaylistLoading(false);
+    }
+  };
+
+  const playSpotifyTrack = async (sp: SpotifyTrack) => {
+    setResolvingTrack(true);
+    setStatusError("");
+    try {
+      const q = `${sp.title} ${sp.artist}`.trim();
+      const hits = await ytSearchSongs(q, "songs");
+      const first = hits[0] ?? (await ytSearchSongs(q, "all"))[0];
+      if (!first || !first.videoId) {
+        setStatusError(`No YouTube Music match found for "${sp.title}"`);
+        return;
+      }
+      await playTrack({
+        ...first,
+        thumbnailUrl: sp.imageUrl || first.thumbnailUrl,
+      });
+    } catch (e) {
+      setStatusError(String(e));
+    } finally {
+      setResolvingTrack(false);
     }
   };
 
@@ -1700,9 +1744,15 @@ export function App() {
       if (savedSpDc) {
         const sp = await spotifySetCookie(savedSpDc);
         setSpotifyConnected(sp.connected);
+        if (sp.connected) {
+          spotifyGetPlaylists().then(setSpotifyPlaylists).catch(() => {});
+        }
       } else {
         const sp = await spotifySessionStatus();
         setSpotifyConnected(sp.connected);
+        if (sp.connected) {
+          spotifyGetPlaylists().then(setSpotifyPlaylists).catch(() => {});
+        }
       }
       if (discordEnabled()) {
         const dr = await discordProbeIpc();
@@ -2235,7 +2285,7 @@ export function App() {
             </button>
             <Show when={playlistsOpen()}>
               <Show
-                when={playlists().length > 0}
+                when={playlists().length > 0 || spotifyPlaylists().length > 0}
                 fallback={<p class="playlists-empty">Your playlists will appear here</p>}
               >
                 <div class="sidebar-playlists-list">
@@ -2246,9 +2296,13 @@ export function App() {
                         classList={{
                           "nav-item": true,
                           compact: true,
-                          active: page() === "library" && selectedPlaylistId() === pl.id,
+                          active:
+                            page() === "library" &&
+                            !selectedSpotifyPlaylist() &&
+                            selectedPlaylistId() === pl.id,
                         }}
                         onClick={() => {
+                          setSelectedSpotifyPlaylist(null);
                           setSelectedPlaylistId(pl.id);
                           setLibraryTab("playlists");
                           navigate("library");
@@ -2256,6 +2310,25 @@ export function App() {
                       >
                         <span class="nav-text">{pl.name}</span>
                         <span class="sidebar-pl-count">{pl.tracks.length}</span>
+                      </button>
+                    )}
+                  </For>
+                  <For each={spotifyPlaylists()}>
+                    {(sp) => (
+                      <button
+                        type="button"
+                        classList={{
+                          "nav-item": true,
+                          compact: true,
+                          active:
+                            page() === "library" &&
+                            selectedSpotifyPlaylist()?.id === sp.id,
+                        }}
+                        title={`${sp.name}${sp.owner ? ` · ${sp.owner}` : ""} (Spotify)`}
+                        onClick={() => void openSpotifyPlaylist(sp)}
+                      >
+                        <SpotifyIcon size={13} />
+                        <span class="nav-text">{sp.name}</span>
                       </button>
                     )}
                   </For>
@@ -3221,8 +3294,83 @@ export function App() {
                       </div>
                     </Show>
 
+                    {/* Selected Spotify Playlist Detail */}
+                    <Show when={libraryTab() === "playlists" && selectedSpotifyPlaylist()}>
+                      {(spPl) => (
+                        <div class="astra-card">
+                          <div class="shelf-header">
+                            <div style={{ display: "flex", "align-items": "center", gap: "12px" }}>
+                              <SpotifyIcon size={24} />
+                              <div>
+                                <h3 style={{ margin: 0 }}>{spPl().name}</h3>
+                                <p class="secondary" style={{ margin: "2px 0 0", "font-size": "12.5px" }}>
+                                  {spotifyPlaylistLoading()
+                                    ? "Loading Spotify tracks..."
+                                    : `${selectedSpotifyTracks().length} tracks · Spotify Library`}
+                                </p>
+                              </div>
+                            </div>
+                            <div class="chip-row">
+                              <button
+                                type="button"
+                                class="pill-btn primary"
+                                disabled={selectedSpotifyTracks().length === 0 || resolvingTrack()}
+                                onClick={() => {
+                                  const first = selectedSpotifyTracks()[0];
+                                  if (first) void playSpotifyTrack(first);
+                                }}
+                              >
+                                Play First
+                              </button>
+                              <button
+                                type="button"
+                                class="pill-btn"
+                                onClick={() => setSelectedSpotifyPlaylist(null)}
+                              >
+                                Back
+                              </button>
+                            </div>
+                          </div>
+
+                          <Show when={spotifyPlaylistLoading()}>
+                            <p class="secondary" style={{ "margin-top": "10px" }}>
+                              Fetching tracks from Spotify...
+                            </p>
+                          </Show>
+
+                          <Show when={!spotifyPlaylistLoading() && selectedSpotifyTracks().length > 0}>
+                            <div class="track-list" style={{ "margin-top": "10px" }}>
+                              <For each={selectedSpotifyTracks()}>
+                                {(track) => (
+                                  <div class="track-row" onClick={() => void playSpotifyTrack(track)}>
+                                    <TrackArt
+                                      class="row-thumb"
+                                      url={track.imageUrl}
+                                      videoId={track.id}
+                                      title={track.title}
+                                      size={120}
+                                    />
+                                    <div class="row-text">
+                                      <div class="row-title">{track.title}</div>
+                                      <div class="row-sub">
+                                        {track.artist}
+                                        {track.album ? ` · ${track.album}` : ""}
+                                      </div>
+                                    </div>
+                                    <span class="row-duration">
+                                      {track.durationMs > 0 ? formatMs(track.durationMs) : ""}
+                                    </span>
+                                  </div>
+                                )}
+                              </For>
+                            </div>
+                          </Show>
+                        </div>
+                      )}
+                    </Show>
+
                     {/* Playlists Tab Grid */}
-                    <Show when={libraryTab() === "playlists" && !selectedPl()}>
+                    <Show when={libraryTab() === "playlists" && !selectedPl() && !selectedSpotifyPlaylist()}>
                       <div class="library-cards-grid">
                         <div
                           class="library-square-card"
@@ -3252,7 +3400,10 @@ export function App() {
                           {(pl) => (
                             <div
                               class="library-square-card"
-                              onClick={() => setSelectedPlaylistId(pl.id)}
+                              onClick={() => {
+                                setSelectedSpotifyPlaylist(null);
+                                setSelectedPlaylistId(pl.id);
+                              }}
                             >
                               <div class="library-action-box has-art">
                                 <TrackArt
@@ -3265,6 +3416,28 @@ export function App() {
                               <div class="track-card-title">{pl.name}</div>
                               <div class="track-card-sub">
                                 {pl.tracks.length} tracks · {pl.subtitle}
+                              </div>
+                            </div>
+                          )}
+                        </For>
+
+                        <For each={spotifyPlaylists()}>
+                          {(sp) => (
+                            <div
+                              class="library-square-card"
+                              onClick={() => void openSpotifyPlaylist(sp)}
+                            >
+                              <div class="library-action-box has-art">
+                                <TrackArt
+                                  url={sp.imageUrl}
+                                  videoId={sp.id}
+                                  title={sp.name}
+                                  size={360}
+                                />
+                              </div>
+                              <div class="track-card-title">{sp.name}</div>
+                              <div class="track-card-sub">
+                                {sp.owner ? `Spotify · ${sp.owner}` : "Spotify Library"}
                               </div>
                             </div>
                           )}
@@ -5286,12 +5459,16 @@ export function App() {
                                 try {
                                   const res = await spotifyCompleteSignin();
                                   setSpotifyConnected(res.connected);
+                                  if (res.spDc) {
+                                    localStorage.setItem("bitchord_spotify_spdc", res.spDc);
+                                    setSpotifyCookieInput(res.spDc);
+                                  }
                                   setSpotifySigninAwaiting(false);
                                   setSpotifyMsg("Spotify connected! Loading your playlists...");
                                   setSpotifyLoading(true);
                                   const pls = await spotifyGetPlaylists();
                                   setSpotifyPlaylists(pls);
-                                  setSpotifyMsg(`Loaded ${pls.length} Spotify playlists.`);
+                                  setSpotifyMsg(`Loaded ${pls.length} Spotify playlists to sidebar & Library.`);
                                 } catch (e) {
                                   setSpotifyMsg(String(e));
                                 } finally {
@@ -5361,9 +5538,18 @@ export function App() {
                                 localStorage.removeItem("bitchord_spotify_spdc");
                               }
                               setSpotifyConnected(res.connected);
-                              setSpotifyMsg(
-                                res.connected ? "Spotify sp_dc cookie saved." : "Cookie cleared."
-                              );
+                              if (res.connected) {
+                                try {
+                                  const pls = await spotifyGetPlaylists();
+                                  setSpotifyPlaylists(pls);
+                                  setSpotifyMsg(`Saved & loaded ${pls.length} Spotify playlists.`);
+                                } catch (e) {
+                                  setSpotifyMsg(`Cookie saved, failed loading playlists: ${String(e)}`);
+                                }
+                              } else {
+                                setSpotifyPlaylists([]);
+                                setSpotifyMsg("Cookie cleared.");
+                              }
                             }}
                           >
                             Save Cookie

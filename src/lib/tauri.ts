@@ -419,6 +419,7 @@ export const setWindowTheme = (dark: boolean) =>
 
 export interface SpotifySessionStatus {
   connected: boolean;
+  spDc?: string | null;
 }
 
 export interface SpotifyPlaylist {

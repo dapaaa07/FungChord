@@ -46,6 +46,7 @@ struct AppState {
 #[serde(rename_all = "camelCase")]
 struct SpotifySessionStatus {
     connected: bool,
+    sp_dc: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -322,6 +323,7 @@ async fn spotify_session_status(state: State<'_, AppState>) -> Result<SpotifySes
     let cookie = state.spotify_cookie.read().await;
     Ok(SpotifySessionStatus {
         connected: cookie.is_some(),
+        sp_dc: None,
     })
 }
 
@@ -333,10 +335,16 @@ async fn spotify_set_cookie(
     let clean = sp_dc.trim().to_string();
     if clean.is_empty() {
         *state.spotify_cookie.write().await = None;
-        return Ok(SpotifySessionStatus { connected: false });
+        return Ok(SpotifySessionStatus {
+            connected: false,
+            sp_dc: None,
+        });
     }
     *state.spotify_cookie.write().await = Some(clean);
-    Ok(SpotifySessionStatus { connected: true })
+    Ok(SpotifySessionStatus {
+        connected: true,
+        sp_dc: None,
+    })
 }
 
 #[tauri::command]
@@ -379,15 +387,21 @@ async fn spotify_complete_signin(
         .filter(|v| !v.is_empty())
         .ok_or_else(|| "Spotify login cookie (sp_dc) not found yet. Finish logging in first.".to_string())?;
 
-    *state.spotify_cookie.write().await = Some(sp_dc);
+    *state.spotify_cookie.write().await = Some(sp_dc.clone());
     let _ = window.close();
-    Ok(SpotifySessionStatus { connected: true })
+    Ok(SpotifySessionStatus {
+        connected: true,
+        sp_dc: Some(sp_dc),
+    })
 }
 
 #[tauri::command]
 async fn spotify_signout(state: State<'_, AppState>) -> Result<SpotifySessionStatus, String> {
     *state.spotify_cookie.write().await = None;
-    Ok(SpotifySessionStatus { connected: false })
+    Ok(SpotifySessionStatus {
+        connected: false,
+        sp_dc: None,
+    })
 }
 
 #[tauri::command]

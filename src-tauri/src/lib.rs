@@ -3,7 +3,8 @@ use bitchord_audio::{
     DspSettings, PlayRequest, PlayTarget,
 };
 use bitchord_core::{
-    AudioOutputMode, EngineStatus, ProxyStreamSpec, StreamProxy, TrackProbeResult,
+    AudioOutputMode, EngineStatus, JoinPartyRequest, ListenTogetherClient, LocalHostStatus,
+    PartyHostServer, PartySessionView, ProxyStreamSpec, StreamProxy, TrackProbeResult,
 };
 use bitchord_innertube::{
     client::extract_sapisid, fetch_lrclib_lyrics, fetch_spotify_playlist_tracks,
@@ -18,8 +19,9 @@ use bitchord_innertube::{
     SpotifyTrack,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
-use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 use tokio::sync::{Mutex, RwLock};
 use tracing::info;
 
@@ -36,6 +38,8 @@ struct AppState {
     spotify_cookie: Arc<RwLock<Option<String>>>,
     account_profile: Arc<RwLock<Option<AccountProfile>>>,
     botguard_lock: Arc<Mutex<()>>,
+    party_client: Arc<ListenTogetherClient>,
+    party_host: Arc<Mutex<Option<PartyHostServer>>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -833,6 +837,130 @@ fn trim_windows_working_set() -> bool {
 }
 
 #[tauri::command]
+async fn party_host_status(state: State<'_, AppState>) -> Result<LocalHostStatus, String> {
+    let guard = state.party_host.lock().await;
+    Ok(match guard.as_ref() {
+        Some(srv) => srv.status(),
+        None => LocalHostStatus {
+            running: false,
+            url: None,
+            lan_url: None,
+            port: None,
+        },
+    })
+}
+
+#[tauri::command]
+async fn party_host_start(
+    state: State<'_, AppState>,
+    port: Option<u16>,
+) -> Result<LocalHostStatus, String> {
+    let mut guard = state.party_host.lock().await;
+    if let Some(existing) = guard.as_ref() {
+        return Ok(existing.status());
+    }
+    let srv = PartyHostServer::start(port.unwrap_or(8765)).await?;
+    let st = srv.status();
+    *guard = Some(srv);
+    Ok(st)
+}
+
+#[tauri::command]
+async fn party_host_stop(state: State<'_, AppState>) -> Result<LocalHostStatus, String> {
+    let mut guard = state.party_host.lock().await;
+    *guard = None;
+    Ok(LocalHostStatus {
+        running: false,
+        url: None,
+        lan_url: None,
+        port: None,
+    })
+}
+
+#[tauri::command]
+async fn party_status(state: State<'_, AppState>) -> Result<PartySessionView, String> {
+    Ok(state.party_client.status().await)
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+async fn party_create(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    server_url: String,
+    display_name: String,
+    user_id: String,
+    device_id: String,
+    avatar_url: Option<String>,
+    max_members: Option<usize>,
+) -> Result<PartySessionView, String> {
+    let app_emit = app.clone();
+    state
+        .party_client
+        .create_and_connect(
+            &server_url,
+            JoinPartyRequest {
+                user_id,
+                device_id,
+                display_name,
+                avatar_url,
+                max_members,
+                autoplay_enabled: Some(true),
+            },
+            move |view| {
+                let _ = app_emit.emit("party://update", &view);
+            },
+        )
+        .await
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+async fn party_join(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    server_url: String,
+    code: String,
+    display_name: String,
+    user_id: String,
+    device_id: String,
+    avatar_url: Option<String>,
+) -> Result<PartySessionView, String> {
+    let app_emit = app.clone();
+    state
+        .party_client
+        .join_and_connect(
+            &server_url,
+            &code,
+            JoinPartyRequest {
+                user_id,
+                device_id,
+                display_name,
+                avatar_url,
+                max_members: None,
+                autoplay_enabled: None,
+            },
+            move |view| {
+                let _ = app_emit.emit("party://update", &view);
+            },
+        )
+        .await
+}
+
+#[tauri::command]
+async fn party_leave(app: AppHandle, state: State<'_, AppState>) -> Result<PartySessionView, String> {
+    state.party_client.leave().await;
+    let st = state.party_client.status().await;
+    let _ = app.emit("party://update", &st);
+    Ok(st)
+}
+
+#[tauri::command]
+async fn party_control(state: State<'_, AppState>, payload: Value) -> Result<(), String> {
+    state.party_client.send_control(payload).await
+}
+
+#[tauri::command]
 async fn perf_apply_mode(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -1271,6 +1399,10 @@ pub fn run() {
 
     let audio_engine = Arc::new(AudioEngine::new(runtime.handle().clone()));
 
+    let party_client = Arc::new(ListenTogetherClient::new(
+        innertube.http_client().clone(),
+    ));
+
     let app_state = AppState {
         stream_proxy: Arc::new(stream_proxy),
         audio_engine,
@@ -1281,6 +1413,8 @@ pub fn run() {
         spotify_cookie: Arc::new(RwLock::new(None)),
         account_profile: Arc::new(RwLock::new(None)),
         botguard_lock: Arc::new(Mutex::new(())),
+        party_client,
+        party_host: Arc::new(Mutex::new(None)),
     };
 
     tauri::Builder::default()
@@ -1327,6 +1461,14 @@ pub fn run() {
             yt_browse_category_tracks,
             yt_mint_potoken,
             yt_resolve_and_proxy,
+            party_host_status,
+            party_host_start,
+            party_host_stop,
+            party_status,
+            party_create,
+            party_join,
+            party_leave,
+            party_control,
             perf_apply_mode,
             source_test_addon,
             spotify_session_status,

@@ -528,3 +528,136 @@ export const scrobbleLastFmAuth = (
   });
 export const scrobbleDispatch = (req: ScrobbleDispatchRequest) =>
   invoke<{ errors: string[] }>("scrobble_dispatch", { req });
+
+export interface PartyTrack {
+  videoId: string;
+  title: string;
+  artist: string;
+  thumbnailUrl: string | null;
+  durationMs: number;
+  fromAutoplay?: boolean;
+}
+
+export interface PartyMember {
+  id: string;
+  userId: string;
+  deviceId: string;
+  displayName: string;
+  avatarUrl: string | null;
+  isHost: boolean;
+  connected: boolean;
+  joinedAtMs: number;
+  lastSeenMs: number;
+}
+
+export interface PartyPlayback {
+  seq: number;
+  track: PartyTrack | null;
+  queueSeq: number;
+  queueLength: number;
+  queueIndex: number;
+  isPlaying: boolean;
+  positionMs: number;
+  anchorMs: number;
+  effectivePositionMs: number;
+  updatedBy: string | null;
+  startedBy: string | null;
+  startedByName: string | null;
+  autoplayEnabled: boolean;
+  updatedAtMs: number;
+}
+
+export interface PartyQueue {
+  seq: number;
+  index: number;
+  items: PartyTrack[];
+}
+
+export interface PartySnapshot {
+  code: string;
+  createdAtMs: number;
+  maxMembers: number;
+  hostOnlyControl: boolean;
+  members: PartyMember[];
+  playback: PartyPlayback;
+  queue: PartyQueue;
+  serverMs: number;
+}
+
+export interface ServerClockState {
+  offsetMs: number;
+  bestRttMs: number | null;
+  sampleCount: number;
+}
+
+export interface PartyActivity {
+  action: string;
+  by: string;
+  atMs: number;
+  detail: string;
+}
+
+export interface PartySessionView {
+  active: boolean;
+  connected: boolean;
+  serverUrl: string;
+  code: string | null;
+  you: PartyMember | null;
+  party: PartySnapshot | null;
+  clock: ServerClockState;
+  computedPositionMs: number;
+  activities: PartyActivity[];
+  lastError: string | null;
+}
+
+export interface LocalHostStatus {
+  running: boolean;
+  url: string | null;
+  lanUrl: string | null;
+  port: number | null;
+}
+
+export const partyHostStatus = () =>
+  invoke<LocalHostStatus>("party_host_status");
+export const partyHostStart = (port?: number) =>
+  invoke<LocalHostStatus>("party_host_start", { port: port ?? null });
+export const partyHostStop = () => invoke<LocalHostStatus>("party_host_stop");
+export const partyStatus = () => invoke<PartySessionView>("party_status");
+
+export const partyCreate = (params: {
+  serverUrl: string;
+  displayName: string;
+  userId: string;
+  deviceId: string;
+  avatarUrl?: string | null;
+  maxMembers?: number;
+}) =>
+  invoke<PartySessionView>("party_create", {
+    serverUrl: params.serverUrl,
+    displayName: params.displayName,
+    userId: params.userId,
+    deviceId: params.deviceId,
+    avatarUrl: params.avatarUrl ?? null,
+    maxMembers: params.maxMembers ?? 5,
+  });
+
+export const partyJoin = (params: {
+  serverUrl: string;
+  code: string;
+  displayName: string;
+  userId: string;
+  deviceId: string;
+  avatarUrl?: string | null;
+}) =>
+  invoke<PartySessionView>("party_join", {
+    serverUrl: params.serverUrl,
+    code: params.code,
+    displayName: params.displayName,
+    userId: params.userId,
+    deviceId: params.deviceId,
+    avatarUrl: params.avatarUrl ?? null,
+  });
+
+export const partyLeave = () => invoke<PartySessionView>("party_leave");
+export const partyControl = (payload: Record<string, unknown>) =>
+  invoke<void>("party_control", { payload });

@@ -1,3 +1,4 @@
+import { listen } from "@tauri-apps/api/event";
 import { For, Show, createEffect, createSignal, onCleanup, onMount } from "solid-js";
 import { FullscreenPlayer, type FullscreenLayoutMode } from "./components/FullscreenPlayer";
 import {
@@ -77,9 +78,11 @@ import {
   type DspSettings,
   type EngineStatus,
   type HomeShelf,
+  type LocalHostStatus,
   type LyricsResult,
   type MoodGenreSection,
   type MoodGenreTile,
+  type PartySessionView,
   type PerfTrimResult,
   type PlayerClientProfile,
   type SearchFilter,
@@ -104,6 +107,14 @@ import {
   getEngineStatus,
   listAudioDevices,
   lyricsGet,
+  partyControl,
+  partyCreate,
+  partyHostStart,
+  partyHostStatus,
+  partyHostStop,
+  partyJoin,
+  partyLeave,
+  partyStatus,
   perfApplyMode,
   probeLocalAudio,
   scrobbleDispatch,
@@ -547,6 +558,33 @@ export function App() {
     localStorage.getItem("bitchord_perf_potato_mode") === "1"
   );
   const [perfTrimInfo, setPerfTrimInfo] = createSignal<PerfTrimResult | null>(null);
+
+  // Listen Together (Rust Client + Optional Built-in Rust Axum Host Server)
+  const [partyServerUrl, setPartyServerUrl] = createSignal(
+    localStorage.getItem("bitchord_party_server") || "https://api.bitchord.kushagrasingh.in"
+  );
+  const [partyJoinCode, setPartyJoinCode] = createSignal("");
+  const [partyDisplayName, setPartyDisplayName] = createSignal(
+    localStorage.getItem("bitchord_party_name") || ""
+  );
+  const [partyBusy, setPartyBusy] = createSignal(false);
+  const [partyMsg, setPartyMsg] = createSignal("");
+  const [partyView, setPartyView] = createSignal<PartySessionView | null>(null);
+  const [localHostStatus, setLocalHostStatus] = createSignal<LocalHostStatus>({
+    running: false,
+    url: null,
+    lanUrl: null,
+    port: null,
+  });
+
+  const getPartyDeviceId = () => {
+    let id = localStorage.getItem("bitchord_device_id");
+    if (!id) {
+      id = `win-${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`;
+      localStorage.setItem("bitchord_device_id", id);
+    }
+    return id;
+  };
 
   let prevWasPlaying = false;
   let manualStopLock = false;
@@ -1166,7 +1204,7 @@ export function App() {
 
   const playTrack = async (
     track: SearchTrackResult,
-    options?: { skipPrevPush?: boolean; keepQueue?: boolean }
+    options?: { skipPrevPush?: boolean; keepQueue?: boolean; fromPartySync?: boolean; seekAfterStartMs?: number }
   ) => {
     // Handle Album / Mix / Playlist cards that carry browseId or playlistId instead of a direct videoId
     if (!track.videoId && (track.browseId || track.playlistId)) {
@@ -1263,11 +1301,30 @@ export function App() {
           setStatusError(state.lastError);
         } else {
           scrobbledTrackKey = null;
+          if (options?.seekAfterStartMs && options.seekAfterStartMs > 1500) {
+            await audioSeekMs(options.seekAfterStartMs);
+          }
           const durMs =
             state.durationMs ??
             (Number.isFinite(durationHint) ? durationHint : null);
-          syncDiscordPresence(finalTrack, true, 0, durMs);
+          syncDiscordPresence(finalTrack, true, options?.seekAfterStartMs ?? 0, durMs);
           dispatchTrackScrobble(finalTrack, true, durMs);
+          if (!options?.fromPartySync && partyView()?.active) {
+            void partyControl({
+              type: "control",
+              action: "setTrack",
+              track: {
+                videoId: finalTrack.videoId,
+                title: finalTrack.title,
+                artist: finalTrack.artist,
+                thumbnailUrl: finalTrack.thumbnailUrl ?? null,
+                durationMs: durMs ?? 0,
+                fromAutoplay: false,
+              },
+              positionMs: 0,
+              isPlaying: true,
+            }).catch(() => {});
+          }
         }
       } else {
         manualStopLock = false;
@@ -1320,14 +1377,82 @@ export function App() {
       const next = await audioPause();
       setAudioState(next);
       syncDiscordPresence(currentTrack(), false);
+      if (partyView()?.active) {
+        void partyControl({ type: "control", action: "pause", positionMs: next.positionMs }).catch(() => {});
+      }
     } else if (st.isPlaying && st.isPaused) {
       const next = await audioResume();
       setAudioState(next);
       syncDiscordPresence(currentTrack(), true, next.positionMs, next.durationMs);
+      if (partyView()?.active) {
+        void partyControl({ type: "control", action: "play", positionMs: next.positionMs }).catch(() => {});
+      }
     } else if (currentTrack()) {
       await playTrack(currentTrack()!, { skipPrevPush: true, keepQueue: true });
     } else {
       await playTrack(STARTER_PICKS[0]);
+    }
+  };
+
+  let lastPartyAppliedSeq = -1;
+  let lastPartyTrackId = "";
+
+  const applyIncomingPartyUpdate = async (view: PartySessionView) => {
+    setPartyView(view);
+    if (!view.active || !view.party) {
+      lastPartyAppliedSeq = -1;
+      lastPartyTrackId = "";
+      return;
+    }
+    const pb = view.party.playback;
+    if (view.party.queue?.items?.length) {
+      const idx = view.party.queue.index >= 0 ? view.party.queue.index : 0;
+      const upcoming = view.party.queue.items.slice(idx + 1).map((t) => ({
+        videoId: t.videoId,
+        title: t.title,
+        artist: t.artist,
+        duration: t.durationMs > 0 ? formatMs(t.durationMs) : null,
+        thumbnailUrl: t.thumbnailUrl ?? null,
+      }));
+      setQueue(upcoming);
+    }
+
+    if (pb.seq <= lastPartyAppliedSeq) {
+      return;
+    }
+    lastPartyAppliedSeq = pb.seq;
+
+    if (pb.track && pb.track.videoId) {
+      const targetPos = Math.max(0, view.computedPositionMs);
+      if (pb.track.videoId !== currentTrack()?.videoId && pb.track.videoId !== lastPartyTrackId) {
+        lastPartyTrackId = pb.track.videoId;
+        await playTrack(
+          {
+            videoId: pb.track.videoId,
+            title: pb.track.title,
+            artist: pb.track.artist,
+            duration: pb.track.durationMs > 0 ? formatMs(pb.track.durationMs) : null,
+            thumbnailUrl: pb.track.thumbnailUrl ?? null,
+          },
+          { keepQueue: true, fromPartySync: true, seekAfterStartMs: targetPos }
+        );
+        if (!pb.isPlaying) {
+          setAudioState(await audioPause());
+        }
+        return;
+      }
+
+      const st = audioState();
+      if (st.isPlaying) {
+        if (pb.isPlaying && st.isPaused) {
+          setAudioState(await audioResume());
+        } else if (!pb.isPlaying && !st.isPaused) {
+          setAudioState(await audioPause());
+        }
+        if (Math.abs((st.positionMs ?? 0) - targetPos) > 1600) {
+          setAudioState(await audioSeekMs(targetPos));
+        }
+      }
     }
   };
 
@@ -1428,6 +1553,11 @@ export function App() {
       if (potatoMode()) {
         const res = await perfApplyMode(true, theme() !== "light");
         setPerfTrimInfo(res);
+      }
+      const [hostSt, pSt] = await Promise.all([partyHostStatus(), partyStatus()]);
+      setLocalHostStatus(hostSt);
+      if (pSt.active) {
+        setPartyView(pSt);
       }
     } catch (e) {
       setStatusError(String(e));
@@ -1642,11 +1772,16 @@ export function App() {
     };
 
     window.addEventListener("keydown", onKeyDown);
+    const unlistenPartyPromise = listen<PartySessionView>("party://update", (ev) => {
+      void applyIncomingPartyUpdate(ev.payload);
+    });
+
     onCleanup(() => {
       disposed = true;
       if (pollTimeoutId !== undefined) window.clearTimeout(pollTimeoutId);
       if (suggestionTimer !== undefined) window.clearTimeout(suggestionTimer);
       window.removeEventListener("keydown", onKeyDown);
+      void unlistenPartyPromise.then((unlisten) => unlisten());
     });
   });
 
@@ -4333,6 +4468,11 @@ export function App() {
                                   Share a code and play the same music, in time
                                 </div>
                               </div>
+                              <Show when={partyView()?.active && partyView()?.code}>
+                                <span class="settings-row-value">
+                                  Party {partyView()!.code}
+                                </span>
+                              </Show>
                               <ChevronRightIcon size={15} class="settings-chevron" />
                             </button>
                           </Show>
@@ -5847,12 +5987,325 @@ export function App() {
                       </div>
                     </Show>
 
-                    <Show
-                      when={
-                        sec() === "Listen together" ||
-                        sec() === "Cross Control Settings"
-                      }
-                    >
+                    <Show when={sec() === "Listen together"}>
+                      <div class="astra-card">
+                        <h3>Rust Host Server &amp; Party Endpoint</h3>
+                        <p class="secondary">
+                          Connect to an existing BitChord Listen Together server or run FungChord&apos;s native Rust Axum party server right on this PC (zero Go dependency).
+                        </p>
+                        <div style={{ display: "flex", gap: "8px", "margin-top": "12px" }}>
+                          <input
+                            type="text"
+                            class="addon-input"
+                            style={{ height: "38px" }}
+                            value={partyServerUrl()}
+                            onInput={(e) => {
+                              setPartyServerUrl(e.currentTarget.value);
+                              localStorage.setItem("bitchord_party_server", e.currentTarget.value);
+                            }}
+                            placeholder="https://api.bitchord.kushagrasingh.in"
+                          />
+                          <button
+                            type="button"
+                            class="pill-btn"
+                            onClick={() => {
+                              const def = "https://api.bitchord.kushagrasingh.in";
+                              setPartyServerUrl(def);
+                              localStorage.setItem("bitchord_party_server", def);
+                            }}
+                          >
+                            Default
+                          </button>
+                        </div>
+
+                        <div class="chip-row" style={{ "margin-top": "10px", "align-items": "center" }}>
+                          <Show
+                            when={!localHostStatus().running}
+                            fallback={
+                              <>
+                                <button
+                                  type="button"
+                                  class="pill-btn"
+                                  onClick={async () => {
+                                    setLocalHostStatus(await partyHostStop());
+                                  }}
+                                >
+                                  Stop Rust Host Server
+                                </button>
+                                <span class="secondary" style={{ "font-size": "12px" }}>
+                                  LAN: {localHostStatus().lanUrl}
+                                </span>
+                              </>
+                            }
+                          >
+                            <button
+                              type="button"
+                              class="pill-btn primary"
+                              onClick={async () => {
+                                setPartyMsg("");
+                                try {
+                                  const st = await partyHostStart(8765);
+                                  setLocalHostStatus(st);
+                                  if (st.url) {
+                                    setPartyServerUrl(st.url);
+                                    localStorage.setItem("bitchord_party_server", st.url);
+                                  }
+                                } catch (e) {
+                                  setPartyMsg(String(e));
+                                }
+                              }}
+                            >
+                              Start Local Rust Host Server (:8765)
+                            </button>
+                          </Show>
+                        </div>
+                      </div>
+
+                      <Show
+                        when={partyView()?.active && partyView()?.party}
+                        fallback={
+                          <div class="astra-card">
+                            <h3>Create or Join a Party</h3>
+                            <div style={{ display: "flex", "flex-direction": "column", gap: "10px", "margin-top": "10px" }}>
+                              <input
+                                type="text"
+                                class="addon-input"
+                                style={{ height: "38px" }}
+                                placeholder={`Your Display Name (default: ${ytAccountName() || "FungChord Listener"})`}
+                                value={partyDisplayName()}
+                                onInput={(e) => {
+                                  setPartyDisplayName(e.currentTarget.value);
+                                  localStorage.setItem("bitchord_party_name", e.currentTarget.value);
+                                }}
+                              />
+                              <div class="chip-row">
+                                <button
+                                  type="button"
+                                  class="pill-btn primary"
+                                  disabled={partyBusy()}
+                                  onClick={async () => {
+                                    setPartyBusy(true);
+                                    setPartyMsg("");
+                                    try {
+                                      const name =
+                                        partyDisplayName().trim() ||
+                                        ytAccountName() ||
+                                        "FungChord Listener";
+                                      const view = await partyCreate({
+                                        serverUrl: partyServerUrl(),
+                                        displayName: name,
+                                        userId: getPartyDeviceId(),
+                                        deviceId: getPartyDeviceId(),
+                                        avatarUrl: ytAccountAvatar(),
+                                      });
+                                      await applyIncomingPartyUpdate(view);
+                                      if (currentTrack()) {
+                                        const st = audioState();
+                                        void partyControl({
+                                          type: "control",
+                                          action: "setTrack",
+                                          track: {
+                                            videoId: currentTrack()!.videoId,
+                                            title: currentTrack()!.title,
+                                            artist: currentTrack()!.artist,
+                                            thumbnailUrl: currentTrack()!.thumbnailUrl ?? null,
+                                            durationMs: st.durationMs ?? 0,
+                                            fromAutoplay: false,
+                                          },
+                                          positionMs: st.positionMs ?? 0,
+                                          isPlaying: st.isPlaying && !st.isPaused,
+                                        }).catch(() => {});
+                                      }
+                                    } catch (e) {
+                                      setPartyMsg(String(e));
+                                    } finally {
+                                      setPartyBusy(false);
+                                    }
+                                  }}
+                                >
+                                  {partyBusy() ? "Connecting..." : "Create Party"}
+                                </button>
+                              </div>
+
+                              <div style={{ display: "flex", gap: "8px", "margin-top": "6px" }}>
+                                <input
+                                  type="text"
+                                  class="addon-input"
+                                  style={{ height: "38px", "text-transform": "uppercase", "letter-spacing": "0.14em" }}
+                                  maxLength={8}
+                                  placeholder="6-char Code (e.g. A7K9P2)"
+                                  value={partyJoinCode()}
+                                  onInput={(e) => setPartyJoinCode(e.currentTarget.value)}
+                                />
+                                <button
+                                  type="button"
+                                  class="pill-btn"
+                                  disabled={partyBusy() || partyJoinCode().trim().length < 6}
+                                  onClick={async () => {
+                                    setPartyBusy(true);
+                                    setPartyMsg("");
+                                    try {
+                                      const name =
+                                        partyDisplayName().trim() ||
+                                        ytAccountName() ||
+                                        "FungChord Listener";
+                                      const view = await partyJoin({
+                                        serverUrl: partyServerUrl(),
+                                        code: partyJoinCode(),
+                                        displayName: name,
+                                        userId: getPartyDeviceId(),
+                                        deviceId: getPartyDeviceId(),
+                                        avatarUrl: ytAccountAvatar(),
+                                      });
+                                      await applyIncomingPartyUpdate(view);
+                                    } catch (e) {
+                                      setPartyMsg(String(e));
+                                    } finally {
+                                      setPartyBusy(false);
+                                    }
+                                  }}
+                                >
+                                  Join
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        }
+                      >
+                        {(partySnap) => {
+                          const p = partySnap;
+                          const isHost = () => Boolean(partyView()!.you?.isHost);
+                          return (
+                            <>
+                              <div class="astra-card">
+                                <div class="kv-row">
+                                  <div>
+                                    <div style={{ "font-size": "12px", color: "var(--secondary)" }}>
+                                      LIVE PARTY CODE ({partyView()!.connected ? "Connected" : "Reconnecting"})
+                                    </div>
+                                    <div style={{ "font-size": "26px", "font-weight": 800, "letter-spacing": "0.12em" }}>
+                                      {p().code}
+                                    </div>
+                                  </div>
+                                  <div class="chip-row">
+                                    <button
+                                      type="button"
+                                      class="pill-btn"
+                                      onClick={() => {
+                                        void navigator.clipboard?.writeText(p().code);
+                                        setPartyMsg(`Copied code ${p().code}`);
+                                      }}
+                                    >
+                                      Copy Code
+                                    </button>
+                                    <button
+                                      type="button"
+                                      class="pill-btn"
+                                      onClick={async () => {
+                                        await partyLeave();
+                                        setPartyView(null);
+                                        setPartyMsg("Left the party.");
+                                      }}
+                                    >
+                                      Leave
+                                    </button>
+                                  </div>
+                                </div>
+
+                                <div class="kv-row">
+                                  <span>NTP Clock Sync</span>
+                                  <strong>
+                                    Offset {partyView()!.clock.offsetMs >= 0 ? "+" : ""}
+                                    {partyView()!.clock.offsetMs}ms · RTT{" "}
+                                    {partyView()!.clock.bestRttMs ?? "-"}ms
+                                  </strong>
+                                </div>
+
+                                <Show when={isHost()}>
+                                  <div class="kv-row">
+                                    <span>Host-only playback control</span>
+                                    <button
+                                      type="button"
+                                      role="switch"
+                                      aria-checked={p().hostOnlyControl}
+                                      classList={{ "settings-switch": true, on: p().hostOnlyControl }}
+                                      onClick={() => {
+                                        void partyControl({
+                                          type: "control",
+                                          action: "setHostOnlyControl",
+                                          enabled: !p().hostOnlyControl,
+                                        });
+                                      }}
+                                    />
+                                  </div>
+                                </Show>
+                              </div>
+
+                              <div class="settings-section-label">
+                                MEMBERS ({p().members.length}/{p().maxMembers})
+                              </div>
+                              <div class="settings-group-card">
+                                <For each={p().members}>
+                                  {(m) => (
+                                    <div class="settings-row" style={{ cursor: "default" }}>
+                                      <span class="settings-row-icon"><UserIcon size={16} /></span>
+                                      <div class="settings-row-text">
+                                        <div class="settings-row-title">
+                                          {m.displayName}
+                                          {m.id === partyView()!.you?.id ? " (You)" : ""}
+                                          {m.isHost ? " · Host" : ""}
+                                        </div>
+                                        <div class="settings-row-sub">
+                                          {m.connected ? "Online" : "Grace / reconnecting"}
+                                        </div>
+                                      </div>
+                                      <Show when={isHost() && m.id !== partyView()!.you?.id}>
+                                        <button
+                                          type="button"
+                                          class="pill-btn"
+                                          onClick={() =>
+                                            void partyControl({
+                                              type: "control",
+                                              action: "kick",
+                                              memberId: m.id,
+                                            })
+                                          }
+                                        >
+                                          Kick
+                                        </button>
+                                      </Show>
+                                    </div>
+                                  )}
+                                </For>
+                              </div>
+
+                              <Show when={partyView()!.activities.length > 0}>
+                                <div class="astra-card">
+                                  <h3>Activity</h3>
+                                  <div style={{ display: "flex", "flex-direction": "column", gap: "6px" }}>
+                                    <For each={partyView()!.activities.slice(0, 8)}>
+                                      {(act) => (
+                                        <div class="secondary" style={{ "font-size": "12.5px" }}>
+                                          <strong>{act.by}</strong> · {act.detail}
+                                        </div>
+                                      )}
+                                    </For>
+                                  </div>
+                                </div>
+                              </Show>
+                            </>
+                          );
+                        }}
+                      </Show>
+
+                      <Show when={partyMsg() || partyView()?.lastError}>
+                        <div class="addon-test-status">
+                          {partyMsg() || partyView()?.lastError}
+                        </div>
+                      </Show>
+                    </Show>
+
+                    <Show when={sec() === "Cross Control Settings"}>
                       <div class="astra-card">
                         <h3>{sec()}</h3>
                         <p class="secondary" style={{ margin: 0 }}>

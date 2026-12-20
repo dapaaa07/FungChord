@@ -380,3 +380,28 @@ export const InfoCircleIcon: Component<IconProps> = (p) => (
     <circle cx="12" cy="7.5" r="1" fill="currentColor" stroke="none" />
   </svg>
 );
+
+export const CheckIcon: Component<IconProps> = (p) => (
+  <svg width={p.size ?? 16} height={p.size ?? 16} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" class={p.class}>
+    <polyline points="5 12.5 10 17.5 19.5 6.5" />
+  </svg>
+);
+
+export const WaveformIcon: Component<IconProps> = (p) => (
+  <svg width={p.size ?? 17} height={p.size ?? 17} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" class={p.class}>
+    <line x1="4" y1="10" x2="4" y2="14" />
+    <line x1="8" y1="6.5" x2="8" y2="17.5" />
+    <line x1="12" y1="4" x2="12" y2="20" />
+    <line x1="16" y1="7.5" x2="16" y2="16.5" />
+    <line x1="20" y1="10" x2="20" y2="14" />
+  </svg>
+);
+
+export const TrashIcon: Component<IconProps> = (p) => (
+  <svg width={p.size ?? 15} height={p.size ?? 15} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class={p.class}>
+    <polyline points="3 6 5 6 21 6" />
+    <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+    <path d="M10 11v6" />
+    <path d="M14 11v6" />
+  </svg>
+);

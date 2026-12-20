@@ -6,13 +6,14 @@ use bitchord_core::{
     AudioOutputMode, EngineStatus, ProxyStreamSpec, StreamProxy, TrackProbeResult,
 };
 use bitchord_innertube::{
-    client::extract_sapisid, fetch_lrclib_lyrics, AccountProfile, ArtistPageResult,
-    BotGuardBridge, HomeShelf, InnerTubeClient, LyricsResult, MoodGenreSection,
+    client::extract_sapisid, fetch_lrclib_lyrics, resolve_from_addon, resolve_from_jiosaavn,
+    test_addon_server, AccountProfile, AddonSourceConfig, AddonTestResult, ArtistPageResult,
+    AudioQuality, BotGuardBridge, HomeShelf, InnerTubeClient, LyricsResult, MoodGenreSection,
     PlayerClientProfile, PlayerResolveResult, PoTokenPair, SearchFilter, SearchSuggestionsResult,
-    SearchTrackResult,
+    SearchTrackResult, SourceResolutionMeta,
 };
 use serde::Serialize;
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
 use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
 use tokio::sync::{Mutex, RwLock};
 use tracing::info;
@@ -37,6 +38,7 @@ struct YtResolvedPlayback {
     po_token: Option<PoTokenPair>,
     proxied_audio_url: Option<String>,
     proxied_video_url: Option<String>,
+    resolved_source: Option<SourceResolutionMeta>,
 }
 
 #[derive(Debug, Serialize)]
@@ -532,13 +534,156 @@ fn append_pot_param(raw_url: &str, pot: Option<&str>) -> String {
 }
 
 #[tauri::command]
+async fn source_test_addon(
+    state: State<'_, AppState>,
+    url: String,
+) -> Result<AddonTestResult, String> {
+    Ok(test_addon_server(state.innertube.http_client(), &url).await)
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
 async fn yt_resolve_and_proxy(
     app: AppHandle,
     state: State<'_, AppState>,
     video_id: String,
     client_profile: PlayerClientProfile,
     use_potoken: bool,
+    title: Option<String>,
+    artist: Option<String>,
+    duration_sec: Option<u32>,
+    quality: Option<AudioQuality>,
+    jiosaavn_enabled: Option<bool>,
+    addons: Option<Vec<AddonSourceConfig>>,
+    spatial_enabled: Option<bool>,
 ) -> Result<YtResolvedPlayback, String> {
+    let quality_tier = quality.unwrap_or(AudioQuality::Lossless);
+    let saavn_on = jiosaavn_enabled.unwrap_or(true);
+    let spatial = spatial_enabled.unwrap_or(false);
+    let active_addons: Vec<AddonSourceConfig> = addons
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|a| a.enabled && !a.url.trim().is_empty())
+        .collect();
+
+    let track_title = title.as_deref().unwrap_or("").trim();
+    let track_artist = artist.as_deref().unwrap_or("").trim();
+    let ext_start = std::time::Instant::now();
+    let mut fallback_reason: Option<String> = None;
+
+    if !track_title.is_empty() {
+        // 1. Addons (checked only when AudioQuality == Lossless)
+        if quality_tier.allows_addons() && !active_addons.is_empty() {
+            for addon in &active_addons {
+                if let Some(ext) = resolve_from_addon(
+                    state.innertube.http_client(),
+                    addon,
+                    track_title,
+                    track_artist,
+                    duration_sec,
+                    quality_tier,
+                    spatial,
+                )
+                .await
+                {
+                    let proxied = state
+                        .stream_proxy
+                        .register(ProxyStreamSpec {
+                            url: ext.url,
+                            headers: ext.headers,
+                            content_type: ext.content_type,
+                        })
+                        .await;
+                    let ms = ext_start.elapsed().as_millis() as u64;
+                    return Ok(YtResolvedPlayback {
+                        player: PlayerResolveResult {
+                            video_id: video_id.clone(),
+                            client_used: format!("ADDON:{}", ext.source_name),
+                            playability_status: "OK".to_string(),
+                            playability_reason: None,
+                            title: Some(track_title.to_string()),
+                            author: (!track_artist.is_empty()).then(|| track_artist.to_string()),
+                            length_seconds: duration_sec.map(|d| d.to_string()),
+                            audio_formats: Vec::new(),
+                            video_formats: Vec::new(),
+                            media_headers: HashMap::new(),
+                            resolve_ms: ms,
+                        },
+                        po_token: None,
+                        proxied_audio_url: Some(proxied),
+                        proxied_video_url: None,
+                        resolved_source: Some(SourceResolutionMeta {
+                            source_kind: ext.source_kind,
+                            source_name: ext.source_name,
+                            codec: ext.codec,
+                            kbps: ext.kbps,
+                            bit_depth: ext.bit_depth,
+                            sample_rate_hz: ext.sample_rate_hz,
+                            is_lossless: ext.is_lossless,
+                            quality_label: ext.quality_label,
+                            fallback_reason: None,
+                        }),
+                    });
+                }
+            }
+            fallback_reason = Some("No lossless match on configured addons".to_string());
+        } else if quality_tier == AudioQuality::Lossless {
+            fallback_reason = Some("No lossless addon configured".to_string());
+        }
+
+        // 2. JioSaavn built-in source (checked for High & Lossless when enabled)
+        if quality_tier.allows_jiosaavn() && saavn_on {
+            if let Some(ext) = resolve_from_jiosaavn(
+                state.innertube.http_client(),
+                track_title,
+                track_artist,
+                duration_sec,
+            )
+            .await
+            {
+                let proxied = state
+                    .stream_proxy
+                    .register(ProxyStreamSpec {
+                        url: ext.url,
+                        headers: ext.headers,
+                        content_type: ext.content_type,
+                    })
+                    .await;
+                let ms = ext_start.elapsed().as_millis() as u64;
+                return Ok(YtResolvedPlayback {
+                    player: PlayerResolveResult {
+                        video_id: video_id.clone(),
+                        client_used: "JIOSAAVN".to_string(),
+                        playability_status: "OK".to_string(),
+                        playability_reason: None,
+                        title: Some(track_title.to_string()),
+                        author: (!track_artist.is_empty()).then(|| track_artist.to_string()),
+                        length_seconds: duration_sec.map(|d| d.to_string()),
+                        audio_formats: Vec::new(),
+                        video_formats: Vec::new(),
+                        media_headers: HashMap::new(),
+                        resolve_ms: ms,
+                    },
+                    po_token: None,
+                    proxied_audio_url: Some(proxied),
+                    proxied_video_url: None,
+                    resolved_source: Some(SourceResolutionMeta {
+                        source_kind: ext.source_kind,
+                        source_name: ext.source_name,
+                        codec: ext.codec,
+                        kbps: ext.kbps,
+                        bit_depth: ext.bit_depth,
+                        sample_rate_hz: ext.sample_rate_hz,
+                        is_lossless: ext.is_lossless,
+                        quality_label: ext.quality_label,
+                        fallback_reason,
+                    }),
+                });
+            }
+        }
+    }
+
+    // 3. YouTube Music universal catalogue & guaranteed fallback
     let visitor_data = ensure_visitor_data(&state, false).await?;
     let cookie = state.youtube_cookie.read().await.clone();
 
@@ -623,11 +768,48 @@ async fn yt_resolve_and_proxy(
         None
     };
 
-    let best_audio = player
-        .audio_formats
-        .iter()
-        .find(|f| f.direct_url.is_some() && f.mime_type.contains("audio/mp4"))
-        .or_else(|| player.audio_formats.iter().find(|f| f.direct_url.is_some()));
+    let best_audio = if quality_tier == AudioQuality::Low {
+        player
+            .audio_formats
+            .iter()
+            .filter(|f| f.direct_url.is_some() && f.mime_type.contains("audio/mp4"))
+            .min_by_key(|f| f.bitrate.unwrap_or(u64::MAX))
+            .or_else(|| {
+                player
+                    .audio_formats
+                    .iter()
+                    .filter(|f| f.direct_url.is_some())
+                    .min_by_key(|f| f.bitrate.unwrap_or(u64::MAX))
+            })
+    } else {
+        player
+            .audio_formats
+            .iter()
+            .filter(|f| f.direct_url.is_some() && f.mime_type.contains("audio/mp4"))
+            .max_by_key(|f| f.bitrate.unwrap_or(0))
+            .or_else(|| {
+                player
+                    .audio_formats
+                    .iter()
+                    .filter(|f| f.direct_url.is_some())
+                    .max_by_key(|f| f.bitrate.unwrap_or(0))
+            })
+    };
+
+    let yt_kbps = best_audio.and_then(|f| f.bitrate).map(|b| (b / 1000) as u32);
+    let yt_codec = best_audio
+        .map(|f| {
+            if f.mime_type.contains("opus") {
+                "opus"
+            } else {
+                "aac"
+            }
+            .to_string()
+        })
+        .unwrap_or_else(|| "aac".to_string());
+    let yt_sample_rate = best_audio
+        .and_then(|f| f.audio_sample_rate.as_deref())
+        .and_then(|s| s.parse::<u32>().ok());
 
     let proxied_audio_url = match best_audio.and_then(|f| f.direct_url.as_ref()) {
         Some(raw) => {
@@ -688,6 +870,19 @@ async fn yt_resolve_and_proxy(
         po_token,
         proxied_audio_url,
         proxied_video_url,
+        resolved_source: Some(SourceResolutionMeta {
+            source_kind: "youtube".to_string(),
+            source_name: "YouTube Music".to_string(),
+            codec: yt_codec.clone(),
+            kbps: yt_kbps,
+            bit_depth: None,
+            sample_rate_hz: yt_sample_rate,
+            is_lossless: false,
+            quality_label: yt_kbps
+                .map(|k| format!("{} · {} kbps (YouTube Music)", yt_codec.to_ascii_uppercase(), k))
+                .unwrap_or_else(|| format!("{} (YouTube Music)", yt_codec.to_ascii_uppercase())),
+            fallback_reason,
+        }),
     })
 }
 
@@ -772,6 +967,7 @@ pub fn run() {
             yt_browse_category_tracks,
             yt_mint_potoken,
             yt_resolve_and_proxy,
+            source_test_addon,
             lyrics_get,
             set_window_theme,
         ])

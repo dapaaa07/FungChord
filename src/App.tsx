@@ -2,6 +2,7 @@ import { For, Show, createEffect, createSignal, onCleanup, onMount } from "solid
 import { FullscreenPlayer, type FullscreenLayoutMode } from "./components/FullscreenPlayer";
 import {
   BitChordLogoIcon,
+  CheckIcon,
   ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -42,9 +43,11 @@ import {
   SpeakerIcon,
   SpotifyIcon,
   StarIcon,
+  TrashIcon,
   UserIcon,
   UsersGroupIcon,
   VolumeIcon,
+  WaveformIcon,
   WifiWaveIcon,
 } from "./components/Icons";
 import { LyricsView } from "./components/LyricsView";
@@ -57,10 +60,13 @@ import {
 import { TrackArt } from "./components/TrackArt";
 import { type RgbColor, extractDominantColor, formatMs } from "./lib/artwork";
 import {
+  type AddonSourceConfig,
+  type AddonTestResult,
   type ArtistPageResult,
   type AudioDeviceInfo,
   type AudioOutputMode,
   type AudioPipelineState,
+  type AudioQuality,
   type DspSettings,
   type EngineStatus,
   type HomeShelf,
@@ -89,6 +95,7 @@ import {
   lyricsGet,
   probeLocalAudio,
   setWindowTheme,
+  sourceTestAddon,
   ytBrowseCategoryTracks,
   ytCompleteSignin,
   ytGetArtistPage,
@@ -270,6 +277,38 @@ function loadInitialSubscribedArtists(): SubscribedArtist[] {
   }
 }
 
+function loadInitialAudioQuality(): AudioQuality {
+  const saved = localStorage.getItem("bitchord_audio_quality");
+  if (saved === "low" || saved === "medium" || saved === "high" || saved === "lossless") {
+    return saved;
+  }
+  return "lossless";
+}
+
+function loadInitialAddonSources(): AddonSourceConfig[] {
+  try {
+    const parsed = JSON.parse(localStorage.getItem("bitchord_addon_sources") || "[]");
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+const AUDIO_QUALITY_OPTIONS: { id: AudioQuality; label: string; sub: string }[] = [
+  { id: "low", label: "Low", sub: "~64 kbps · smallest download" },
+  { id: "medium", label: "Medium", sub: "Best available · ~171 kbps Opus" },
+  { id: "high", label: "High", sub: "JioSaavn up to 320kbps, YouTube fallback" },
+  {
+    id: "lossless",
+    label: "Lossless",
+    sub: "Your addons + JioSaavn, bit-exact where available",
+  },
+];
+
+function audioQualityLabel(q: AudioQuality): string {
+  return AUDIO_QUALITY_OPTIONS.find((item) => item.id === q)?.label ?? "Lossless";
+}
+
 export function App() {
   // Navigation & Theme
   const [page, setPage] = createSignal<NavPage>("home");
@@ -341,6 +380,20 @@ export function App() {
   const [settingsSearch, setSettingsSearch] = createSignal("");
   const [settingsSection, setSettingsSection] = createSignal<string | null>(null);
   const [directSourceStream, setDirectSourceStream] = createSignal(true);
+  const [audioQuality, setAudioQuality] = createSignal<AudioQuality>(
+    loadInitialAudioQuality()
+  );
+  const [jiosaavnEnabled, setJiosaavnEnabled] = createSignal<boolean>(
+    localStorage.getItem("bitchord_jiosaavn_enabled") !== "0"
+  );
+  const [addonSources, setAddonSources] = createSignal<AddonSourceConfig[]>(
+    loadInitialAddonSources()
+  );
+  const [addSourceModalOpen, setAddSourceModalOpen] = createSignal(false);
+  const [addonUrlInput, setAddonUrlInput] = createSignal("");
+  const [addonNameInput, setAddonNameInput] = createSignal("");
+  const [addonTestResult, setAddonTestResult] = createSignal<AddonTestResult | null>(null);
+  const [addonTesting, setAddonTesting] = createSignal(false);
   const [autoAdvanceEnabled, setAutoAdvanceEnabled] = createSignal(true);
   const [explicitContentAllowed, setExplicitContentAllowed] = createSignal(true);
   const [appLanguage, setAppLanguage] = createSignal("English");
@@ -416,6 +469,131 @@ export function App() {
     );
     setSearchQueryHistory(next);
     localStorage.setItem("bitchord_search_queries", JSON.stringify(next));
+  };
+
+  const selectAudioQuality = (q: AudioQuality) => {
+    setAudioQuality(q);
+    localStorage.setItem("bitchord_audio_quality", q);
+  };
+
+  const toggleJioSaavnSource = () => {
+    setJiosaavnEnabled((prev) => {
+      const next = !prev;
+      localStorage.setItem("bitchord_jiosaavn_enabled", next ? "1" : "0");
+      return next;
+    });
+  };
+
+  const persistAddons = (next: AddonSourceConfig[]) => {
+    setAddonSources(next);
+    localStorage.setItem("bitchord_addon_sources", JSON.stringify(next));
+  };
+
+  const toggleAddonEnabled = (id: string) => {
+    persistAddons(
+      addonSources().map((a) => (a.id === id ? { ...a, enabled: !a.enabled } : a))
+    );
+  };
+
+  const moveAddonPriority = (idx: number, dir: -1 | 1) => {
+    const list = [...addonSources()];
+    const target = idx + dir;
+    if (target < 0 || target >= list.length) return;
+    [list[idx], list[target]] = [list[target], list[idx]];
+    persistAddons(list);
+  };
+
+  const removeAddonSource = (id: string) => {
+    persistAddons(addonSources().filter((a) => a.id !== id));
+  };
+
+  const openAddSourceModal = () => {
+    setAddonUrlInput("");
+    setAddonNameInput("");
+    setAddonTestResult(null);
+    setAddSourceModalOpen(true);
+  };
+
+  const handleTestAddonUrl = async () => {
+    const raw = addonUrlInput().trim();
+    if (!raw) return;
+    setAddonTesting(true);
+    setAddonTestResult(null);
+    try {
+      const res = await sourceTestAddon(raw);
+      setAddonTestResult(res);
+      if (res.ok && !addonNameInput().trim() && res.name) {
+        setAddonNameInput(res.name);
+      }
+    } catch (e) {
+      setAddonTestResult({
+        ok: false,
+        normalizedUrl: raw,
+        id: "",
+        name: "",
+        version: "",
+        resources: [],
+        trackCountProbe: null,
+        supportsLossless: false,
+        qualityOptions: [],
+        message: String(e),
+      });
+    } finally {
+      setAddonTesting(false);
+    }
+  };
+
+  const handleSaveAddonSource = async () => {
+    const raw = addonUrlInput().trim();
+    if (!raw) return;
+    setAddonTesting(true);
+    try {
+      const currentRes = addonTestResult();
+      const tested =
+        currentRes && currentRes.ok && currentRes.normalizedUrl
+          ? currentRes
+          : await sourceTestAddon(raw);
+      setAddonTestResult(tested);
+      if (!tested.ok) {
+        return;
+      }
+      const cleanName = addonNameInput().trim() || tested.name || "Addon Server";
+      const existingIdx = addonSources().findIndex(
+        (a) => a.url === tested.normalizedUrl || a.id === tested.id
+      );
+      const entry: AddonSourceConfig = {
+        id: tested.id || `addon-${Date.now()}`,
+        name: cleanName,
+        url: tested.normalizedUrl,
+        enabled: true,
+        version: tested.version || undefined,
+        supportsLossless: tested.supportsLossless,
+        qualityOptions: tested.qualityOptions,
+      };
+      if (existingIdx >= 0) {
+        const next = [...addonSources()];
+        next[existingIdx] = entry;
+        persistAddons(next);
+      } else {
+        persistAddons([...addonSources(), entry]);
+      }
+      setAddSourceModalOpen(false);
+    } catch (e) {
+      setAddonTestResult({
+        ok: false,
+        normalizedUrl: raw,
+        id: "",
+        name: "",
+        version: "",
+        resources: [],
+        trackCountProbe: null,
+        supportsLossless: false,
+        qualityOptions: [],
+        message: String(e),
+      });
+    } finally {
+      setAddonTesting(false);
+    }
   };
 
   const handleSearchInput = (val: string) => {
@@ -816,10 +994,21 @@ export function App() {
     }
 
     try {
+      const durationMsHint = parseDurationHintMs(track.duration);
+      const durationSecHint = durationMsHint ? Math.round(durationMsHint / 1000) : null;
       const resolved = await ytResolveAndProxy(
         track.videoId,
         clientProfile(),
-        usePoToken()
+        usePoToken(),
+        {
+          title: track.title,
+          artist: track.artist,
+          durationSec: durationSecHint,
+          quality: audioQuality(),
+          jiosaavnEnabled: jiosaavnEnabled(),
+          addons: addonSources(),
+          spatialEnabled: dsp().spatialEnabled,
+        }
       );
       setResolvedPlayback(resolved);
 
@@ -1057,10 +1246,20 @@ export function App() {
             retriedWebRemixForVideoId = active.videoId;
             try {
               setResolvingTrack(true);
+              const durHintMs = parseDurationHintMs(active.duration);
               const fallbackRes = await ytResolveAndProxy(
                 active.videoId,
                 "web_remix",
-                true
+                true,
+                {
+                  title: active.title,
+                  artist: active.artist,
+                  durationSec: durHintMs ? Math.round(durHintMs / 1000) : null,
+                  quality: audioQuality(),
+                  jiosaavnEnabled: false,
+                  addons: [],
+                  spatialEnabled: dsp().spatialEnabled,
+                }
               );
               setResolvedPlayback(fallbackRes);
               if (fallbackRes.proxiedAudioUrl) {
@@ -3906,25 +4105,21 @@ export function App() {
                             </div>
                           </Show>
 
-                          <Show when={matches("Audio quality Lossless WASAPI EQ")}>
+                          <Show when={matches("Audio quality Lossless High Medium Low")}>
                             <button
                               type="button"
                               class="settings-row"
-                              onClick={() => navigate("audio")}
+                              onClick={() => setSettingsSection("Audio quality")}
                             >
                               <span class="settings-row-icon"><SlidersIcon size={17} /></span>
                               <div class="settings-row-text">
                                 <div class="settings-row-title">Audio quality</div>
                                 <div class="settings-row-sub">
-                                  WASAPI output, 10-band Parametric EQ &amp; Bit-Perfect DSP
+                                  Streaming quality, JioSaavn &amp; lossless addon routing
                                 </div>
                               </div>
                               <span class="settings-row-value">
-                                {dsp().bitPerfect
-                                  ? "Bit-Perfect"
-                                  : outputMode() === "wasapi_exclusive"
-                                    ? "Exclusive"
-                                    : "Lossless"}
+                                {audioQualityLabel(audioQuality())}
                               </span>
                               <ChevronRightIcon size={15} class="settings-chevron" />
                             </button>
@@ -4166,11 +4361,153 @@ export function App() {
                       </div>
                     </Show>
 
+                    <Show when={sec() === "Audio quality"}>
+                      <div class="settings-group-card">
+                        <For each={AUDIO_QUALITY_OPTIONS}>
+                          {(opt) => {
+                            const selected = () => audioQuality() === opt.id;
+                            return (
+                              <button
+                                type="button"
+                                class="settings-row settings-radio-row"
+                                onClick={() => selectAudioQuality(opt.id)}
+                              >
+                                <div class="settings-row-text">
+                                  <div class="settings-row-title">{opt.label}</div>
+                                  <div class="settings-row-sub">{opt.sub}</div>
+                                </div>
+                                <Show when={selected()}>
+                                  <span class="settings-check-mark">
+                                    <CheckIcon size={17} />
+                                  </span>
+                                </Show>
+                              </button>
+                            );
+                          }}
+                        </For>
+                      </div>
+                      <p class="settings-note">
+                        Audio quality determines which streaming sources can play.
+                      </p>
+                    </Show>
+
                     <Show when={sec() === "Music sources"}>
+                      <div class="settings-group-card">
+                        <For each={addonSources()}>
+                          {(addon, idx) => (
+                            <div
+                              class="settings-row"
+                              onClick={() => toggleAddonEnabled(addon.id)}
+                            >
+                              <span class="source-index-num">{idx() + 1}</span>
+                              <span class="settings-row-icon"><PuzzleIcon size={17} /></span>
+                              <div class="settings-row-text">
+                                <div class="settings-row-title">{addon.name}</div>
+                                <div class="settings-row-sub">
+                                  {addon.supportsLossless
+                                    ? "Lossless · Addon server"
+                                    : "Custom HTTP addon"}
+                                  {addon.version ? ` · v${addon.version}` : ""}
+                                </div>
+                              </div>
+                              <div
+                                class="source-row-controls"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <Show when={addonSources().length > 1}>
+                                  <button
+                                    type="button"
+                                    class="source-icon-btn"
+                                    title="Move up priority"
+                                    disabled={idx() === 0}
+                                    onClick={() => moveAddonPriority(idx(), -1)}
+                                  >
+                                    ↑
+                                  </button>
+                                  <button
+                                    type="button"
+                                    class="source-icon-btn"
+                                    title="Move down priority"
+                                    disabled={idx() === addonSources().length - 1}
+                                    onClick={() => moveAddonPriority(idx(), 1)}
+                                  >
+                                    ↓
+                                  </button>
+                                </Show>
+                                <button
+                                  type="button"
+                                  class="source-icon-btn danger"
+                                  title="Remove addon"
+                                  onClick={() => removeAddonSource(addon.id)}
+                                >
+                                  <TrashIcon size={14} />
+                                </button>
+                                <button
+                                  type="button"
+                                  role="switch"
+                                  aria-checked={addon.enabled}
+                                  classList={{ "settings-switch": true, on: addon.enabled }}
+                                  onClick={() => toggleAddonEnabled(addon.id)}
+                                />
+                              </div>
+                            </div>
+                          )}
+                        </For>
+
+                        <div
+                          class="settings-row"
+                          onClick={toggleJioSaavnSource}
+                        >
+                          <span class="source-index-num">{addonSources().length + 1}</span>
+                          <span class="settings-row-icon"><WaveformIcon size={17} /></span>
+                          <div class="settings-row-text">
+                            <div class="settings-row-title">JioSaavn</div>
+                            <div class="settings-row-sub">High Quality · 320kbps</div>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={jiosaavnEnabled()}
+                            classList={{ "settings-switch": true, on: jiosaavnEnabled() }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleJioSaavnSource();
+                            }}
+                          />
+                        </div>
+
+                        <div class="settings-row" style={{ cursor: "default" }}>
+                          <span class="source-index-num">{addonSources().length + 2}</span>
+                          <span class="settings-row-icon"><PlayCircleIcon size={17} /></span>
+                          <div class="settings-row-text">
+                            <div class="settings-row-title">YouTube Music</div>
+                            <div class="settings-row-sub">Lossy · Full catalogue · Radio</div>
+                          </div>
+                          <span class="source-always-on">Always on</span>
+                        </div>
+
+                        <button
+                          type="button"
+                          class="settings-row"
+                          onClick={openAddSourceModal}
+                        >
+                          <span class="settings-row-icon" style={{ "margin-left": "16px" }}>
+                            <PlusIcon size={17} />
+                          </span>
+                          <div class="settings-row-text">
+                            <div class="settings-row-title">Add a source</div>
+                            <div class="settings-row-sub">
+                              An addon server you host or were given a link to. Searched and streamed over plain HTTP — no code is downloaded or run.
+                            </div>
+                          </div>
+                          <ChevronRightIcon size={15} class="settings-chevron" />
+                        </button>
+                      </div>
+
                       <div class="astra-card">
-                        <h3>InnerTube Client Profile</h3>
+                        <h3>YouTube InnerTube Fallback Profile</h3>
                         <p class="secondary">
-                          Select which InnerTube player client FungChord uses when resolving streams.
+                          Used when resolving tracks via YouTube Music fallback or playing Music Videos.
                         </p>
                         <div class="chip-row" style={{ "margin-top": "12px" }}>
                           <For
@@ -4317,8 +4654,9 @@ export function App() {
                           <div class="kv-row">
                             <span>Last Resolve</span>
                             <strong>
-                              {resolvedPlayback()!.player.clientUsed} ·{" "}
-                              {resolvedPlayback()!.player.resolveMs}ms
+                              {resolvedPlayback()!.resolvedSource?.qualityLabel ??
+                                resolvedPlayback()!.player.clientUsed}{" "}
+                              · {resolvedPlayback()!.player.resolveMs}ms
                             </strong>
                           </div>
                         </Show>
@@ -4757,6 +5095,72 @@ export function App() {
         onClose={() => setImportPlaylistOpen(false)}
         onImportByQuery={(name, q) => void importPlaylistByQuery(name, q)}
       />
+
+      {/* Add Music Source Addon Modal */}
+      <Show when={addSourceModalOpen()}>
+        <div
+          class="modal-backdrop"
+          onClick={() => !addonTesting() && setAddSourceModalOpen(false)}
+        >
+          <div class="addon-modal-card" onClick={(e) => e.stopPropagation()}>
+            <h3 class="addon-modal-title">Add a source</h3>
+            <input
+              type="text"
+              class="addon-input"
+              value={addonUrlInput()}
+              onInput={(e) => {
+                setAddonUrlInput(e.currentTarget.value);
+                setAddonTestResult(null);
+              }}
+              placeholder="Addon URL"
+              autofocus
+            />
+            <p class="addon-modal-desc">
+              An addon server — FungChord asks it over plain HTTP and runs no code from it. A compatible module index also works and is stored as one.
+            </p>
+            <input
+              type="text"
+              class="addon-input"
+              value={addonNameInput()}
+              onInput={(e) => setAddonNameInput(e.currentTarget.value)}
+              placeholder="Name (optional)"
+            />
+            <Show when={addonTestResult()}>
+              {(res) => (
+                <div classList={{ "addon-test-status": true, ok: res().ok, err: !res().ok }}>
+                  {res().message}
+                </div>
+              )}
+            </Show>
+            <div class="addon-modal-actions">
+              <button
+                type="button"
+                class="addon-text-btn muted"
+                disabled={addonTesting()}
+                onClick={() => setAddSourceModalOpen(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                class="addon-text-btn"
+                disabled={addonTesting() || !addonUrlInput().trim()}
+                onClick={() => void handleTestAddonUrl()}
+              >
+                {addonTesting() ? "Testing..." : "Test"}
+              </button>
+              <button
+                type="button"
+                class="addon-text-btn"
+                disabled={addonTesting() || !addonUrlInput().trim()}
+                onClick={() => void handleSaveAddonSource()}
+              >
+                Save
+              </button>
+            </div>
+          </div>
+        </div>
+      </Show>
     </div>
   );
 }

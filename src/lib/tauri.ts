@@ -182,11 +182,55 @@ export interface PoTokenPair {
   mintDurationMs: number;
 }
 
+export type AudioQuality = "low" | "medium" | "high" | "lossless";
+
+export interface AddonQualityOption {
+  value: string;
+  label: string;
+}
+
+export interface AddonSourceConfig {
+  id: string;
+  name: string;
+  url: string;
+  enabled: boolean;
+  pickedQuality?: string | null;
+  version?: string;
+  supportsLossless?: boolean;
+  qualityOptions?: AddonQualityOption[];
+}
+
+export interface AddonTestResult {
+  ok: boolean;
+  normalizedUrl: string;
+  id: string;
+  name: string;
+  version: string;
+  resources: string[];
+  trackCountProbe: number | null;
+  supportsLossless: boolean;
+  qualityOptions: AddonQualityOption[];
+  message: string;
+}
+
+export interface SourceResolutionMeta {
+  sourceKind: string;
+  sourceName: string;
+  codec: string;
+  kbps: number | null;
+  bitDepth: number | null;
+  sampleRateHz: number | null;
+  isLossless: boolean;
+  qualityLabel: string;
+  fallbackReason?: string | null;
+}
+
 export interface YtResolvedPlayback {
   player: PlayerResolveResult;
   poToken: PoTokenPair | null;
   proxiedAudioUrl: string | null;
   proxiedVideoUrl: string | null;
+  resolvedSource?: SourceResolutionMeta | null;
 }
 
 export interface YtSessionStatus {
@@ -311,15 +355,34 @@ export const ytBrowseCategoryTracks = (
 export const ytMintPoToken = (videoId: string) =>
   invoke<PoTokenPair>("yt_mint_potoken", { videoId });
 
+export const sourceTestAddon = (url: string) =>
+  invoke<AddonTestResult>("source_test_addon", { url });
+
 export const ytResolveAndProxy = (
   videoId: string,
   clientProfile: PlayerClientProfile,
-  usePotoken: boolean
+  usePotoken: boolean,
+  options?: {
+    title?: string | null;
+    artist?: string | null;
+    durationSec?: number | null;
+    quality?: AudioQuality;
+    jiosaavnEnabled?: boolean;
+    addons?: AddonSourceConfig[];
+    spatialEnabled?: boolean;
+  }
 ) =>
   invoke<YtResolvedPlayback>("yt_resolve_and_proxy", {
     videoId,
     clientProfile,
     usePotoken,
+    title: options?.title ?? null,
+    artist: options?.artist ?? null,
+    durationSec: options?.durationSec ?? null,
+    quality: options?.quality ?? "lossless",
+    jiosaavnEnabled: options?.jiosaavnEnabled ?? true,
+    addons: options?.addons ?? [],
+    spatialEnabled: options?.spatialEnabled ?? false,
   });
 
 export const lyricsGet = (

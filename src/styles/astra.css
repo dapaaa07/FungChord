@@ -3992,3 +3992,278 @@ input[type="search"] {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* Liquid Glass Track Context Menu (Apple Music / BitChord Style) */
+.track-ctx-menu {
+  position: fixed;
+  z-index: 950;
+  width: 266px;
+  border-radius: 16px;
+  background:
+    radial-gradient(circle at 82% 72%, rgba(255, 255, 255, 0.1) 0%, transparent 55%),
+    rgba(24, 24, 28, 0.84);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow:
+    0 24px 60px rgba(0, 0, 0, 0.65),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  padding: 6px;
+  color: #f4f4f5;
+  animation: ctxPopIn 140ms cubic-bezier(0.22, 1, 0.36, 1);
+  transform-origin: top left;
+}
+
+:root[data-theme="light"] .track-ctx-menu {
+  background: rgba(250, 250, 252, 0.9);
+  border-color: rgba(0, 0, 0, 0.12);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.18);
+  color: #18181b;
+}
+
+:root[data-reduce-blur="1"] .track-ctx-menu,
+:root[data-potato-mode="1"] .track-ctx-menu {
+  background: #18181c;
+}
+
+:root[data-reduce-blur="1"][data-theme="light"] .track-ctx-menu,
+:root[data-potato-mode="1"][data-theme="light"] .track-ctx-menu {
+  background: #f8f8fa;
+}
+
+@keyframes ctxPopIn {
+  from {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.track-ctx-quick-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  padding: 6px 4px 8px;
+}
+
+.track-ctx-quick-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 8px 4px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease, transform 120ms ease;
+}
+
+.track-ctx-quick-btn:hover {
+  background: rgba(255, 255, 255, 0.09);
+}
+
+:root[data-theme="light"] .track-ctx-quick-btn:hover {
+  background: rgba(0, 0, 0, 0.06);
+}
+
+.track-ctx-quick-btn:active {
+  transform: scale(0.95);
+}
+
+.track-ctx-quick-btn.liked {
+  color: #facc15;
+}
+
+.track-ctx-quick-btn.disliked {
+  color: #f87171;
+}
+
+.track-ctx-divider {
+  height: 1px;
+  margin: 2px 8px;
+  background: rgba(255, 255, 255, 0.09);
+}
+
+:root[data-theme="light"] .track-ctx-divider {
+  background: rgba(0, 0, 0, 0.08);
+}
+
+.track-ctx-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: background 130ms ease;
+}
+
+.track-ctx-item:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+:root[data-theme="light"] .track-ctx-item:hover {
+  background: rgba(0, 0, 0, 0.06);
+}
+
+.track-ctx-item-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  opacity: 0.92;
+  flex-shrink: 0;
+}
+
+.track-ctx-item-label {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.track-ctx-item-label small {
+  opacity: 0.6;
+  font-weight: 500;
+}
+
+.track-ctx-back {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 10px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.track-ctx-back:hover {
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.track-ctx-new-pl {
+  display: flex;
+  gap: 6px;
+  padding: 8px 6px 6px;
+}
+
+.track-ctx-new-pl input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: inherit;
+  padding: 0 10px;
+  font-size: 12.5px;
+  outline: none;
+}
+
+.track-ctx-new-pl button {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  border: none;
+  background: var(--nav-accent, #facc15);
+  color: #09090b;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.track-ctx-pl-scroll {
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.track-ctx-empty {
+  padding: 14px 10px;
+  font-size: 12px;
+  opacity: 0.6;
+  text-align: center;
+}
+
+/* Song Info Modal & Toast */
+.song-info-modal {
+  max-width: 440px;
+}
+
+.song-info-hero {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
+.song-info-art {
+  width: 76px;
+  height: 76px;
+  border-radius: 12px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.song-info-meta-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-top: 1px solid var(--divider);
+  padding-top: 10px;
+}
+
+.action-toast {
+  position: fixed;
+  bottom: 92px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 960;
+  padding: 8px 16px;
+  border-radius: 999px;
+  background: rgba(24, 24, 28, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #f4f4f5;
+  font-size: 12.5px;
+  font-weight: 600;
+  backdrop-filter: blur(16px);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+}
+
+.dock-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dock-more-btn {
+  opacity: 0.72;
+  transition: opacity 140ms ease, background 140ms ease;
+}
+
+.dock-more-btn:hover {
+  opacity: 1;
+}

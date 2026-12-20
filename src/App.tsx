@@ -28,6 +28,7 @@ import {
   MoodFocusIcon,
   MoodRelaxIcon,
   MoodSparkleIcon,
+  MoreDotsIcon,
   NewGridIcon,
   NextIcon,
   PaletteBrushIcon,
@@ -64,6 +65,11 @@ import {
   QuickSearchModal,
   ShortcutsModal,
 } from "./components/Modals";
+import {
+  SongInfoModal,
+  TrackContextMenu,
+  type TrackContextMenuState,
+} from "./components/TrackContextMenu";
 import { TrackArt } from "./components/TrackArt";
 import { type RgbColor, extractDominantColor, formatMs } from "./lib/artwork";
 import {
@@ -569,6 +575,28 @@ export function App() {
   const [crossBusy, setCrossBusy] = createSignal(false);
   const [crossMsg, setCrossMsg] = createSignal("");
   const [backupStatusMsg, setBackupStatusMsg] = createSignal("");
+  const [trackContextMenu, setTrackContextMenu] =
+    createSignal<TrackContextMenuState | null>(null);
+  const [songInfoTrack, setSongInfoTrack] = createSignal<SearchTrackResult | null>(null);
+  const [likedTrackIds, setLikedTrackIds] = createSignal<string[]>(
+    (() => {
+      try {
+        return JSON.parse(localStorage.getItem("bitchord_liked_tracks") || "[]");
+      } catch {
+        return [];
+      }
+    })()
+  );
+  const [dislikedTrackIds, setDislikedTrackIds] = createSignal<string[]>(
+    (() => {
+      try {
+        return JSON.parse(localStorage.getItem("bitchord_disliked_tracks") || "[]");
+      } catch {
+        return [];
+      }
+    })()
+  );
+  const [actionToast, setActionToast] = createSignal("");
   const [explicitContentAllowed, setExplicitContentAllowed] = createSignal(true);
   const [appLanguage, setAppLanguage] = createSignal("English");
   const [subscribedArtists, setSubscribedArtists] = createSignal<SubscribedArtist[]>(
@@ -1577,6 +1605,83 @@ export function App() {
     localStorage.setItem("bitchord_playlists", JSON.stringify(next));
   };
 
+  let toastTimer: number | undefined;
+  const showActionToast = (msg: string) => {
+    setActionToast(msg);
+    if (toastTimer !== undefined) window.clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(() => setActionToast(""), 2400);
+  };
+
+  const openTrackMenu = (track: SearchTrackResult, e: MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const target = e.currentTarget as HTMLElement | null;
+    const rect = target?.getBoundingClientRect();
+    const isZeroCoords = e.clientX === 0 && e.clientY === 0;
+    const x = isZeroCoords && rect ? rect.right - 220 : e.clientX;
+    const y = isZeroCoords && rect ? rect.bottom + 6 : e.clientY;
+    setTrackContextMenu({ track, x, y });
+  };
+
+  const toggleLikeTrack = (track: SearchTrackResult) => {
+    if (!track.videoId) return;
+    const exists = likedTrackIds().includes(track.videoId);
+    const nextLiked = exists
+      ? likedTrackIds().filter((id) => id !== track.videoId)
+      : [track.videoId, ...likedTrackIds()];
+    setLikedTrackIds(nextLiked);
+    localStorage.setItem("bitchord_liked_tracks", JSON.stringify(nextLiked));
+    if (!exists && dislikedTrackIds().includes(track.videoId)) {
+      const nextDis = dislikedTrackIds().filter((id) => id !== track.videoId);
+      setDislikedTrackIds(nextDis);
+      localStorage.setItem("bitchord_disliked_tracks", JSON.stringify(nextDis));
+    }
+    showActionToast(exists ? "Removed from Likes" : "Liked song");
+  };
+
+  const toggleDislikeTrack = (track: SearchTrackResult) => {
+    if (!track.videoId) return;
+    const exists = dislikedTrackIds().includes(track.videoId);
+    const nextDis = exists
+      ? dislikedTrackIds().filter((id) => id !== track.videoId)
+      : [track.videoId, ...dislikedTrackIds()];
+    setDislikedTrackIds(nextDis);
+    localStorage.setItem("bitchord_disliked_tracks", JSON.stringify(nextDis));
+    if (!exists && likedTrackIds().includes(track.videoId)) {
+      const nextLiked = likedTrackIds().filter((id) => id !== track.videoId);
+      setLikedTrackIds(nextLiked);
+      localStorage.setItem("bitchord_liked_tracks", JSON.stringify(nextLiked));
+    }
+    showActionToast(exists ? "Removed dislike" : "Disliked song");
+    if (!exists && currentTrack()?.videoId === track.videoId && queue().length > 0) {
+      void playNextInQueue();
+    }
+  };
+
+  const shareTrackLink = async (track: SearchTrackResult) => {
+    const shareText =
+      track.videoId && !track.videoId.startsWith("local:")
+        ? `https://music.youtube.com/watch?v=${track.videoId}`
+        : `${track.title}${track.artist ? ` — ${track.artist}` : ""}`;
+    try {
+      await navigator.clipboard?.writeText(shareText);
+      showActionToast("Link copied to clipboard");
+    } catch {
+      showActionToast(shareText);
+    }
+  };
+
+  const playNextTrackInQueue = (track: SearchTrackResult) => {
+    setQueue((prev) => [track, ...prev.filter((q) => q.videoId !== track.videoId)]);
+    showActionToast(`"${track.title}" will play next`);
+  };
+
+  const startTrackRadio = async (track: SearchTrackResult) => {
+    setQueue([]);
+    showActionToast(`Starting radio for "${track.title}"`);
+    await playTrack(track);
+  };
+
   const importPlaylistByQuery = async (name: string, rawQuery: string) => {
     const cleaned = rawQuery.includes("spotify.com") ? name : rawQuery;
     try {
@@ -2477,6 +2582,7 @@ export function App() {
                   <div
                     classList={{ "matrix-song-row": true, active: isCurrent() }}
                     onClick={() => void playTrack(item)}
+                    onContextMenu={(e) => openTrackMenu(item, e)}
                   >
                     <TrackArt
                       class="row-thumb"
@@ -2492,11 +2598,8 @@ export function App() {
                     <button
                       type="button"
                       class="matrix-more-btn"
-                      title="Add to Queue"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        addToQueue(item);
-                      }}
+                      title="Track Options"
+                      onClick={(e) => openTrackMenu(item, e)}
                     >
                       ···
                     </button>
@@ -2535,6 +2638,7 @@ export function App() {
                     playing: isCurrent(),
                   }}
                   onClick={() => void playTrack(item)}
+                  onContextMenu={(e) => openTrackMenu(item, e)}
                 >
                   <div classList={{ "track-card-art-wrap": true, wide: isWideVideo }}>
                     <TrackArt
@@ -2546,13 +2650,10 @@ export function App() {
                     <button
                       type="button"
                       class="card-queue-btn"
-                      title="Add to Queue"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        addToQueue(item);
-                      }}
+                      title="Track Options"
+                      onClick={(e) => openTrackMenu(item, e)}
                     >
-                      <PlusIcon size={13} />
+                      <MoreDotsIcon size={14} />
                     </button>
                     <div class="card-play-overlay">
                       <PlayIcon size={16} />
@@ -3044,6 +3145,7 @@ export function App() {
                                 <div
                                   classList={{ "matrix-song-row": true, active: isCurrent() }}
                                   onClick={() => void playTrack(item)}
+                                  onContextMenu={(e) => openTrackMenu(item, e)}
                                 >
                                   <TrackArt
                                     class="row-thumb"
@@ -3059,11 +3161,8 @@ export function App() {
                                   <button
                                     type="button"
                                     class="matrix-more-btn"
-                                    title="Add to Queue"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      addToQueue(item);
-                                    }}
+                                    title="Track Options"
+                                    onClick={(e) => openTrackMenu(item, e)}
                                   >
                                     ···
                                   </button>
@@ -3321,6 +3420,7 @@ export function App() {
                                         currentTrack()?.videoId === song.videoId,
                                     }}
                                     onClick={() => void openSearchItem(song)}
+                                    onContextMenu={(e) => openTrackMenu(song, e)}
                                   >
                                     <TrackArt
                                       class="row-thumb"
@@ -3338,11 +3438,8 @@ export function App() {
                                     <button
                                       type="button"
                                       class="matrix-more-btn"
-                                      title="Add to Queue"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        addToQueue(song);
-                                      }}
+                                      title="Track Options"
+                                      onClick={(e) => openTrackMenu(song, e)}
                                     >
                                       ···
                                     </button>
@@ -3695,7 +3792,11 @@ export function App() {
                           <div class="track-list" style={{ "margin-top": "10px" }}>
                             <For each={selectedPl()!.tracks}>
                               {(track) => (
-                                <div class="track-row" onClick={() => void playTrack(track)}>
+                                <div
+                                  class="track-row"
+                                  onClick={() => void playTrack(track)}
+                                  onContextMenu={(e) => openTrackMenu(track, e)}
+                                >
                                   <TrackArt
                                     class="row-thumb"
                                     url={track.thumbnailUrl}
@@ -3708,6 +3809,14 @@ export function App() {
                                     <div class="row-sub">{track.artist}</div>
                                   </div>
                                   <span class="row-duration">{track.duration ?? ""}</span>
+                                  <button
+                                    type="button"
+                                    class="row-icon-btn"
+                                    title="Track Options"
+                                    onClick={(e) => openTrackMenu(track, e)}
+                                  >
+                                    <MoreDotsIcon size={14} />
+                                  </button>
                                 </div>
                               )}
                             </For>
@@ -3875,6 +3984,7 @@ export function App() {
                             <div
                               class="library-square-card"
                               onClick={() => void playTrack(track)}
+                              onContextMenu={(e) => openTrackMenu(track, e)}
                             >
                               <div class="library-action-box has-art">
                                 <TrackArt
@@ -4484,13 +4594,10 @@ export function App() {
                                           <button
                                             type="button"
                                             class="row-icon-btn"
-                                            title="Add to Queue"
-                                            onClick={(e) => {
-                                              e.stopPropagation();
-                                              addToQueue(p.topResult!);
-                                            }}
+                                            title="Track Options"
+                                            onClick={(e) => openTrackMenu(p.topResult!, e)}
                                           >
-                                            <PlusIcon size={14} />
+                                            <MoreDotsIcon size={14} />
                                           </button>
                                         </Show>
                                         <button
@@ -4519,6 +4626,7 @@ export function App() {
                                                 currentTrack()?.videoId === track.videoId,
                                             }}
                                             onClick={() => void openSearchItem(track)}
+                                            onContextMenu={(e) => openTrackMenu(track, e)}
                                           >
                                             <TrackArt
                                               class="row-thumb"
@@ -4535,13 +4643,10 @@ export function App() {
                                             <button
                                               type="button"
                                               class="row-icon-btn"
-                                              title="Add to Queue"
-                                              onClick={(e) => {
-                                                e.stopPropagation();
-                                                addToQueue(track);
-                                              }}
+                                              title="Track Options"
+                                              onClick={(e) => openTrackMenu(track, e)}
                                             >
-                                              <PlusIcon size={14} />
+                                              <MoreDotsIcon size={14} />
                                             </button>
                                           </div>
                                         )}
@@ -4792,6 +4897,7 @@ export function App() {
                                       currentTrack()?.videoId === track.videoId,
                                   }}
                                   onClick={() => void openSearchItem(track)}
+                                  onContextMenu={(e) => openTrackMenu(track, e)}
                                 >
                                   <TrackArt
                                     class="row-thumb"
@@ -4814,13 +4920,10 @@ export function App() {
                                     <button
                                       type="button"
                                       class="row-icon-btn"
-                                      title="Add to Queue"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        addToQueue(track);
-                                      }}
+                                      title="Track Options"
+                                      onClick={(e) => openTrackMenu(track, e)}
                                     >
-                                      <PlusIcon size={14} />
+                                      <MoreDotsIcon size={14} />
                                     </button>
                                   </Show>
                                 </div>
@@ -4927,6 +5030,7 @@ export function App() {
                             active: currentTrack()?.videoId === track.videoId,
                           }}
                           onClick={() => void playTrack(track)}
+                          onContextMenu={(e) => openTrackMenu(track, e)}
                         >
                           <TrackArt
                             class="row-thumb"
@@ -4940,6 +5044,14 @@ export function App() {
                             <div class="row-sub">{track.artist}</div>
                           </div>
                           <span class="row-duration">{track.duration ?? ""}</span>
+                          <button
+                            type="button"
+                            class="row-icon-btn"
+                            title="Track Options"
+                            onClick={(e) => openTrackMenu(track, e)}
+                          >
+                            <MoreDotsIcon size={14} />
+                          </button>
                         </div>
                       )}
                     </For>
@@ -7861,6 +7973,7 @@ export function App() {
                         {(item, idx) => (
                           <div
                             class="track-row"
+                            onContextMenu={(e) => openTrackMenu(item, e)}
                             onClick={() => {
                               const rest = queue().slice(idx() + 1);
                               setQueue(rest);
@@ -7879,6 +7992,14 @@ export function App() {
                               <div class="row-sub">{item.artist}</div>
                             </div>
                             <span class="row-duration">{item.duration ?? ""}</span>
+                            <button
+                              type="button"
+                              class="row-icon-btn"
+                              title="Track Options"
+                              onClick={(e) => openTrackMenu(item, e)}
+                            >
+                              <MoreDotsIcon size={14} />
+                            </button>
                           </div>
                         )}
                       </For>
@@ -7902,7 +8023,13 @@ export function App() {
 
         {/* Floating Apple Music Bottom Dock */}
         <div class="floating-dock-anchor">
-          <footer class="floating-player-dock">
+          <footer
+            class="floating-player-dock"
+            onContextMenu={(e) => {
+              const cur = currentTrack();
+              if (cur) openTrackMenu(cur, e);
+            }}
+          >
             <div class="dock-left">
               <button
                 type="button"
@@ -7919,8 +8046,20 @@ export function App() {
                 />
               </button>
               <div class="dock-meta">
-                <div class="dock-title">
-                  {currentTrack()?.title ?? "Not Playing"}
+                <div class="dock-title-row">
+                  <div class="dock-title">
+                    {currentTrack()?.title ?? "Not Playing"}
+                  </div>
+                  <Show when={currentTrack()}>
+                    <button
+                      type="button"
+                      class="dock-icon-btn dock-more-btn"
+                      title="Track Options"
+                      onClick={(e) => currentTrack() && openTrackMenu(currentTrack()!, e)}
+                    >
+                      <MoreDotsIcon size={14} />
+                    </button>
+                  </Show>
                 </div>
                 <div class="dock-sub">
                   {resolvingTrack()
@@ -8250,6 +8389,57 @@ export function App() {
             </div>
           </div>
         </div>
+      </Show>
+
+      {/* Liquid Glass Track Context Menu (Right-click / 3-dots) & Song Info Modal */}
+      <TrackContextMenu
+        menu={trackContextMenu()}
+        liked={Boolean(
+          trackContextMenu()?.track.videoId &&
+            likedTrackIds().includes(trackContextMenu()!.track.videoId)
+        )}
+        disliked={Boolean(
+          trackContextMenu()?.track.videoId &&
+            dislikedTrackIds().includes(trackContextMenu()!.track.videoId)
+        )}
+        playlists={playlists()}
+        onClose={() => setTrackContextMenu(null)}
+        onLike={toggleLikeTrack}
+        onDislike={toggleDislikeTrack}
+        onShare={(t) => void shareTrackLink(t)}
+        onAddToPlaylist={(plId, t) => {
+          addTrackToPlaylist(plId, t);
+          showActionToast("Added to playlist");
+        }}
+        onCreatePlaylistWithTrack={(name, t) => {
+          createPlaylist(name, [t]);
+          showActionToast(`Created "${name}" & added song`);
+        }}
+        onStartRadio={(t) => void startTrackRadio(t)}
+        onPlayNext={playNextTrackInQueue}
+        onAddToQueue={(t) => {
+          addToQueue(t);
+          showActionToast("Added to queue");
+        }}
+        onDownload={(t) => {
+          void handleDownloadTrack(t);
+          showActionToast(`Downloading "${t.title}"...`);
+        }}
+        onSongInfo={setSongInfoTrack}
+      />
+
+      <SongInfoModal
+        track={songInfoTrack()}
+        currentTrackId={currentTrack()?.videoId}
+        audioState={audioState()}
+        resolvedPlayback={resolvedPlayback()}
+        onClose={() => setSongInfoTrack(null)}
+        onShare={(t) => void shareTrackLink(t)}
+        onDownload={(t) => void handleDownloadTrack(t)}
+      />
+
+      <Show when={actionToast()}>
+        <div class="action-toast">{actionToast()}</div>
       </Show>
     </div>
   );

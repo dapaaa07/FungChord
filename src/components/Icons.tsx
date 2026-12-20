@@ -446,3 +446,54 @@ export const ZapBoltIcon: Component<IconProps> = (p) => (
     <polygon points="13 2 4.5 13.5 11.5 13.5 10.5 22 19.5 10 12.5 10 13 2" />
   </svg>
 );
+
+export const BrokenHeartIcon: Component<IconProps> = (p) => (
+  <svg width={p.size ?? 18} height={p.size ?? 18} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class={p.class}>
+    <path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z" />
+    <path d="m12 13-1-2 2-2-1-2.5" />
+  </svg>
+);
+
+export const ShareBoxIcon: Component<IconProps> = (p) => (
+  <svg width={p.size ?? 18} height={p.size ?? 18} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class={p.class}>
+    <path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7" />
+    <polyline points="16 6 12 2 8 6" />
+    <line x1="12" y1="2" x2="12" y2="15" />
+  </svg>
+);
+
+export const PlaylistAddIcon: Component<IconProps> = (p) => (
+  <svg width={p.size ?? 17} height={p.size ?? 17} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class={p.class}>
+    <path d="M11 12H3" />
+    <path d="M16 6H3" />
+    <path d="M11 18H3" />
+    <path d="M18 14v6" />
+    <path d="M21 17h-6" />
+  </svg>
+);
+
+export const PlayNextIcon: Component<IconProps> = (p) => (
+  <svg width={p.size ?? 17} height={p.size ?? 17} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class={p.class}>
+    <polygon points="4 6 9 9 4 12 4 6" fill="currentColor" stroke="none" />
+    <line x1="12" y1="8" x2="20" y2="8" />
+    <line x1="4" y1="14" x2="20" y2="14" />
+    <line x1="4" y1="19" x2="20" y2="19" />
+  </svg>
+);
+
+export const AddQueueIcon: Component<IconProps> = (p) => (
+  <svg width={p.size ?? 17} height={p.size ?? 17} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class={p.class}>
+    <line x1="4" y1="7" x2="20" y2="7" />
+    <line x1="4" y1="12" x2="20" y2="12" />
+    <line x1="11" y1="17" x2="20" y2="17" />
+    <polygon points="4 14 9 17 4 20 4 14" fill="currentColor" stroke="none" />
+  </svg>
+);
+
+export const MoreDotsIcon: Component<IconProps> = (p) => (
+  <svg width={p.size ?? 16} height={p.size ?? 16} viewBox="0 0 24 24" fill="currentColor" class={p.class}>
+    <circle cx="5" cy="12" r="1.8" />
+    <circle cx="12" cy="12" r="1.8" />
+    <circle cx="19" cy="12" r="1.8" />
+  </svg>
+);

@@ -23,8 +23,9 @@ pub use integrations::{
     SpotifyPlaylist, SpotifyTrack,
 };
 pub use lyrics::{
-    fetch_lrclib_lyrics, fetch_lyrics_with_providers, test_custom_lyrics_provider, LyricLine,
-    LyricsError, LyricsProviderConfig, LyricsProviderTestResult, LyricsResult,
+    fetch_lrclib_lyrics, fetch_lyrics_with_providers, test_custom_lyrics_provider,
+    translate_lyric_lines, LyricLine, LyricsError, LyricsProviderConfig,
+    LyricsProviderTestResult, LyricsResult,
 };
 pub use sources::{
     resolve_from_addon, resolve_from_jiosaavn, test_addon_server, AddonQualityOption,

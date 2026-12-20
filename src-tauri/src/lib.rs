@@ -3,26 +3,40 @@ use bitchord_audio::{
     DspSettings, PlayRequest, PlayTarget,
 };
 use bitchord_core::{
-    AudioOutputMode, EngineStatus, JoinPartyRequest, ListenTogetherClient, LocalHostStatus,
+    AudioOutputMode, CrossControlCommand, CrossControlPlaybackSnapshot, CrossControlServer,
+    CrossControlStatus, EngineStatus, JoinPartyRequest, ListenTogetherClient, LocalHostStatus,
     PartyHostServer, PartySessionView, ProxyStreamSpec, StreamProxy, TrackProbeResult,
+    DEFAULT_CROSS_CONTROL_PORT,
 };
 use bitchord_innertube::{
     client::extract_sapisid, fetch_lyrics_with_providers, fetch_spotify_playlist_tracks,
     fetch_spotify_playlists, lastfm_get_mobile_session, probe_discord_ipc, resolve_from_addon,
     resolve_from_jiosaavn, submit_lastfm, submit_listenbrainz, submit_resonance,
-    test_addon_server, test_custom_lyrics_provider, update_discord_presence_sync,
-    validate_listenbrainz_token, validate_resonance_server, AccountProfile, AddonSourceConfig,
-    AddonTestResult, ArtistPageResult, AudioQuality, BotGuardBridge, DiscordPresenceUpdate,
-    DiscordRpcStatus, HomeShelf, InnerTubeClient, LastFmSessionResult, LyricsProviderConfig,
-    LyricsProviderTestResult, LyricsResult, MoodGenreSection, PlayerClientProfile,
-    PlayerResolveResult, PoTokenPair, ScrobbleValidateResult, SearchFilter,
-    SearchSuggestionsResult, SearchTrackResult, SourceResolutionMeta, SpotifyPlaylist,
-    SpotifyTrack,
+    test_addon_server, test_custom_lyrics_provider, translate_lyric_lines,
+    update_discord_presence_sync, validate_listenbrainz_token, validate_resonance_server,
+    AccountProfile, AddonSourceConfig, AddonTestResult, ArtistPageResult, AudioQuality,
+    BotGuardBridge, DiscordPresenceUpdate, DiscordRpcStatus, HomeShelf, InnerTubeClient,
+    LastFmSessionResult, LyricsProviderConfig, LyricsProviderTestResult, LyricsResult,
+    MoodGenreSection, PlayerClientProfile, PlayerResolveResult, PoTokenPair,
+    ScrobbleValidateResult, SearchFilter, SearchSuggestionsResult, SearchTrackResult,
+    SourceResolutionMeta, SpotifyPlaylist, SpotifyTrack,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
-use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    time::Duration,
+};
+use tauri::{
+    menu::{Menu, MenuItem, PredefinedMenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent,
+};
 use tokio::sync::{Mutex, RwLock};
 use tracing::info;
 
@@ -41,6 +55,9 @@ struct AppState {
     botguard_lock: Arc<Mutex<()>>,
     party_client: Arc<ListenTogetherClient>,
     party_host: Arc<Mutex<Option<PartyHostServer>>>,
+    cross_server: Arc<CrossControlServer>,
+    minimize_to_tray: Arc<AtomicBool>,
+    media_keys_enabled: Arc<AtomicBool>,
 }
 
 #[derive(Debug, Serialize)]
@@ -205,6 +222,11 @@ fn audio_get_dsp(state: State<'_, AppState>) -> DspSettings {
 #[tauri::command]
 fn audio_update_dsp(state: State<'_, AppState>, settings: DspSettings) {
     state.audio_engine.update_dsp(settings);
+}
+
+#[tauri::command]
+fn audio_set_fade_gain(state: State<'_, AppState>, gain: f32) {
+    state.audio_engine.set_fade_gain(gain);
 }
 
 #[tauri::command]
@@ -810,6 +832,116 @@ async fn lyrics_test_provider(
 }
 
 #[tauri::command]
+async fn lyrics_translate(
+    state: State<'_, AppState>,
+    lines: Vec<String>,
+    target_lang: String,
+) -> Result<Vec<String>, String> {
+    translate_lyric_lines(state.innertube.http_client(), lines, &target_lang)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn cross_control_status(state: State<'_, AppState>) -> Result<CrossControlStatus, String> {
+    Ok(state.cross_server.status().await)
+}
+
+#[tauri::command]
+async fn cross_control_start(
+    state: State<'_, AppState>,
+    port: Option<u16>,
+) -> Result<CrossControlStatus, String> {
+    state
+        .cross_server
+        .start(port.unwrap_or(DEFAULT_CROSS_CONTROL_PORT))
+        .await
+}
+
+#[tauri::command]
+async fn cross_control_stop(state: State<'_, AppState>) -> Result<CrossControlStatus, String> {
+    state.cross_server.stop().await;
+    Ok(state.cross_server.status().await)
+}
+
+#[tauri::command]
+async fn cross_control_update_state(
+    state: State<'_, AppState>,
+    snapshot: CrossControlPlaybackSnapshot,
+) -> Result<(), String> {
+    state.cross_server.update_snapshot(snapshot).await;
+    Ok(())
+}
+
+#[tauri::command]
+fn os_set_tray_behavior(state: State<'_, AppState>, minimize_to_tray: bool) {
+    state
+        .minimize_to_tray
+        .store(minimize_to_tray, Ordering::Relaxed);
+}
+
+#[tauri::command]
+fn os_set_media_keys(state: State<'_, AppState>, enabled: bool) {
+    state.media_keys_enabled.store(enabled, Ordering::Relaxed);
+}
+
+#[tauri::command]
+async fn osd_lyrics_toggle(app: AppHandle, open: bool) -> Result<bool, String> {
+    if let Some(existing) = app.get_webview_window("osd-lyrics") {
+        if open {
+            let _ = existing.show();
+            let _ = existing.set_focus();
+            return Ok(true);
+        } else {
+            let _ = existing.close();
+            return Ok(false);
+        }
+    }
+    if !open {
+        return Ok(false);
+    }
+
+    let mut builder = WebviewWindowBuilder::new(
+        &app,
+        "osd-lyrics",
+        WebviewUrl::App("index.html?mode=osd".into()),
+    )
+    .title("FungChord Lyrics OSD")
+    .inner_size(640.0, 96.0)
+    .min_inner_size(340.0, 68.0)
+    .decorations(false)
+    .transparent(true)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .resizable(true);
+
+    if let Some(main_win) = app.get_webview_window("main") {
+        if let Ok(Some(monitor)) = main_win.current_monitor() {
+            let size = monitor.size();
+            let scale = monitor.scale_factor();
+            let screen_w = size.width as f64 / scale;
+            let screen_h = size.height as f64 / scale;
+            let x = ((screen_w - 640.0) / 2.0).max(24.0);
+            let y = (screen_h - 156.0).max(40.0);
+            builder = builder.position(x, y);
+        }
+    }
+
+    builder
+        .build()
+        .map_err(|e| format!("Failed opening OSD Lyrics window: {e}"))?;
+    Ok(true)
+}
+
+#[tauri::command]
+async fn osd_lyrics_update(app: AppHandle, payload: Value) -> Result<(), String> {
+    if app.get_webview_window("osd-lyrics").is_some() {
+        let _ = app.emit_to("osd-lyrics", "osd://lyrics-state", payload);
+    }
+    Ok(())
+}
+
+#[tauri::command]
 async fn set_window_theme(app: AppHandle, dark: bool) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     if let Some(window) = app.get_webview_window("main") {
@@ -861,6 +993,70 @@ fn trim_windows_working_set() -> bool {
         ) -> i32;
     }
     unsafe { SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX) != 0 }
+}
+
+#[cfg(target_os = "windows")]
+fn spawn_windows_media_key_listener(app: AppHandle, enabled_flag: Arc<AtomicBool>) {
+    #[repr(C)]
+    #[derive(Default)]
+    struct Point {
+        x: i32,
+        y: i32,
+    }
+    #[repr(C)]
+    #[derive(Default)]
+    struct Msg {
+        hwnd: isize,
+        message: u32,
+        w_param: usize,
+        l_param: isize,
+        time: u32,
+        pt: Point,
+        l_private: u32,
+    }
+    unsafe extern "system" {
+        fn RegisterHotKey(hwnd: isize, id: i32, fs_modifiers: u32, vk: u32) -> i32;
+        fn UnregisterHotKey(hwnd: isize, id: i32) -> i32;
+        fn GetMessageW(lp_msg: *mut Msg, hwnd: isize, min: u32, max: u32) -> i32;
+    }
+
+    const MOD_NOREPEAT: u32 = 0x4000;
+    const WM_HOTKEY: u32 = 0x0312;
+    const VK_MEDIA_NEXT_TRACK: u32 = 0xB0;
+    const VK_MEDIA_PREV_TRACK: u32 = 0xB1;
+    const VK_MEDIA_STOP: u32 = 0xB2;
+    const VK_MEDIA_PLAY_PAUSE: u32 = 0xB3;
+
+    std::thread::Builder::new()
+        .name("fungchord-media-keys".to_string())
+        .spawn(move || unsafe {
+            let _ = RegisterHotKey(0, 1, MOD_NOREPEAT, VK_MEDIA_PLAY_PAUSE);
+            let _ = RegisterHotKey(0, 2, MOD_NOREPEAT, VK_MEDIA_NEXT_TRACK);
+            let _ = RegisterHotKey(0, 3, MOD_NOREPEAT, VK_MEDIA_PREV_TRACK);
+            let _ = RegisterHotKey(0, 4, MOD_NOREPEAT, VK_MEDIA_STOP);
+
+            let mut msg = Msg::default();
+            while GetMessageW(&mut msg as *mut Msg, 0, 0, 0) > 0 {
+                if msg.message == WM_HOTKEY && enabled_flag.load(Ordering::Relaxed) {
+                    let action = match msg.w_param {
+                        1 => Some("play_pause"),
+                        2 => Some("next"),
+                        3 => Some("prev"),
+                        4 => Some("stop"),
+                        _ => None,
+                    };
+                    if let Some(act) = action {
+                        let _ = app.emit("os://media-key", act);
+                    }
+                }
+            }
+
+            let _ = UnregisterHotKey(0, 1);
+            let _ = UnregisterHotKey(0, 2);
+            let _ = UnregisterHotKey(0, 3);
+            let _ = UnregisterHotKey(0, 4);
+        })
+        .ok();
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -1971,6 +2167,10 @@ pub fn run() {
         innertube.http_client().clone(),
     ));
 
+    let (cross_server, mut cross_cmd_rx) = CrossControlServer::new();
+    let minimize_to_tray = Arc::new(AtomicBool::new(false));
+    let media_keys_enabled = Arc::new(AtomicBool::new(true));
+
     let app_state = AppState {
         stream_proxy: Arc::new(stream_proxy),
         audio_engine,
@@ -1983,18 +2183,108 @@ pub fn run() {
         botguard_lock: Arc::new(Mutex::new(())),
         party_client,
         party_host: Arc::new(Mutex::new(None)),
+        cross_server,
+        minimize_to_tray: Arc::clone(&minimize_to_tray),
+        media_keys_enabled: Arc::clone(&media_keys_enabled),
     };
 
     tauri::Builder::default()
         .manage(app_state)
+        .on_window_event(|window, event| {
+            if window.label() == "main" {
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    let st = window.state::<AppState>();
+                    if st.minimize_to_tray.load(Ordering::Relaxed) {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    }
+                }
+            }
+        })
         .setup(move |app| {
             // Keep Tokio runtime alive for the lifetime of the Tauri application.
+            let rt_handle = runtime.handle().clone();
             app.manage(runtime);
 
+            let cross_handle = app.handle().clone();
+            rt_handle.spawn(async move {
+                while let Some(cmd) = cross_cmd_rx.recv().await {
+                    let _ = cross_handle.emit("cross://command", &cmd);
+                }
+            });
+
             #[cfg(target_os = "windows")]
-            if let Some(window) = app.get_webview_window("main") {
-                if let Err(err) = window_vibrancy::apply_mica(&window, Some(true)) {
-                    info!("Mica backdrop unavailable on this Windows build: {err}");
+            {
+                if let Some(window) = app.get_webview_window("main") {
+                    if let Err(err) = window_vibrancy::apply_mica(&window, Some(true)) {
+                        info!("Mica backdrop unavailable on this Windows build: {err}");
+                    }
+                }
+                spawn_windows_media_key_listener(
+                    app.handle().clone(),
+                    Arc::clone(&media_keys_enabled),
+                );
+            }
+
+            if let (Ok(show_i), Ok(sep1), Ok(pp_i), Ok(next_i), Ok(prev_i), Ok(sep2), Ok(quit_i)) = (
+                MenuItem::with_id(app, "show", "Show FungChord", true, None::<&str>),
+                PredefinedMenuItem::separator(app),
+                MenuItem::with_id(app, "play_pause", "Play / Pause", true, None::<&str>),
+                MenuItem::with_id(app, "next", "Next Track", true, None::<&str>),
+                MenuItem::with_id(app, "prev", "Previous Track", true, None::<&str>),
+                PredefinedMenuItem::separator(app),
+                MenuItem::with_id(app, "quit", "Quit FungChord", true, None::<&str>),
+            ) {
+                if let Ok(menu) =
+                    Menu::with_items(app, &[&show_i, &sep1, &pp_i, &next_i, &prev_i, &sep2, &quit_i])
+                {
+                    let mut tray = TrayIconBuilder::with_id("fungchord-tray")
+                        .tooltip("FungChord Desktop")
+                        .menu(&menu)
+                        .show_menu_on_left_click(false)
+                        .on_menu_event(|app, event| match event.id().as_ref() {
+                            "show" => {
+                                if let Some(w) = app.get_webview_window("main") {
+                                    let _ = w.show();
+                                    let _ = w.unminimize();
+                                    let _ = w.set_focus();
+                                }
+                            }
+                            "play_pause" => {
+                                let _ = app.emit("os://media-key", "play_pause");
+                            }
+                            "next" => {
+                                let _ = app.emit("os://media-key", "next");
+                            }
+                            "prev" => {
+                                let _ = app.emit("os://media-key", "prev");
+                            }
+                            "quit" => {
+                                app.exit(0);
+                            }
+                            _ => {}
+                        })
+                        .on_tray_icon_event(|tray, event| {
+                            if let TrayIconEvent::Click {
+                                button: MouseButton::Left,
+                                button_state: MouseButtonState::Up,
+                                ..
+                            } = event
+                            {
+                                let app = tray.app_handle();
+                                if let Some(w) = app.get_webview_window("main") {
+                                    let _ = w.show();
+                                    let _ = w.unminimize();
+                                    let _ = w.set_focus();
+                                }
+                            }
+                        });
+                    if let Some(icon) = app.default_window_icon() {
+                        tray = tray.icon(icon.clone());
+                    }
+                    if let Err(err) = tray.build(app) {
+                        info!("System tray unavailable: {err}");
+                    }
                 }
             }
 
@@ -2014,6 +2304,7 @@ pub fn run() {
             audio_set_output_config,
             audio_get_dsp,
             audio_update_dsp,
+            audio_set_fade_gain,
             audio_get_state,
             yt_session_status,
             yt_open_signin,
@@ -2037,6 +2328,14 @@ pub fn run() {
             party_join,
             party_leave,
             party_control,
+            cross_control_status,
+            cross_control_start,
+            cross_control_stop,
+            cross_control_update_state,
+            os_set_tray_behavior,
+            os_set_media_keys,
+            osd_lyrics_toggle,
+            osd_lyrics_update,
             downloads_default_dir,
             downloads_pick_folder,
             downloads_open_in_explorer,
@@ -2063,6 +2362,7 @@ pub fn run() {
             scrobble_dispatch,
             lyrics_get,
             lyrics_test_provider,
+            lyrics_translate,
             set_window_theme,
         ])
         .run(tauri::generate_context!())

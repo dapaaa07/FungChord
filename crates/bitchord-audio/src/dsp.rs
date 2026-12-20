@@ -26,6 +26,10 @@ pub struct EqBandSpec {
     pub kind: FilterKind,
 }
 
+fn default_playback_speed() -> f32 {
+    1.0
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DspSettings {
@@ -38,6 +42,8 @@ pub struct DspSettings {
     pub spatial_enabled: bool,
     pub loudness_norm_enabled: bool,
     pub target_lufs: f32,
+    #[serde(default = "default_playback_speed")]
+    pub playback_speed: f32,
 }
 
 impl Default for DspSettings {
@@ -52,6 +58,7 @@ impl Default for DspSettings {
             spatial_enabled: false,
             loudness_norm_enabled: true,
             target_lufs: -14.0,
+            playback_speed: 1.0,
         }
     }
 }
@@ -67,6 +74,8 @@ pub struct SharedDspParams {
     pub spatial_enabled: AtomicBool,
     pub loudness_norm_enabled: AtomicBool,
     pub target_lufs_bits: AtomicU32,
+    pub playback_speed_bits: AtomicU32,
+    pub fade_gain_bits: AtomicU32,
     pub track_loudness_db_bits: AtomicU32,
     pub revision: AtomicU64,
 }
@@ -83,6 +92,8 @@ impl SharedDspParams {
             spatial_enabled: AtomicBool::new(initial.spatial_enabled),
             loudness_norm_enabled: AtomicBool::new(initial.loudness_norm_enabled),
             target_lufs_bits: AtomicU32::new(initial.target_lufs.to_bits()),
+            playback_speed_bits: AtomicU32::new(initial.playback_speed.clamp(0.5, 2.0).to_bits()),
+            fade_gain_bits: AtomicU32::new(1.0_f32.to_bits()),
             track_loudness_db_bits: AtomicU32::new(f32::NAN.to_bits()),
             revision: AtomicU64::new(1),
         };
@@ -108,7 +119,29 @@ impl SharedDspParams {
             .store(settings.loudness_norm_enabled, Ordering::Relaxed);
         self.target_lufs_bits
             .store(settings.target_lufs.clamp(-24.0, -6.0).to_bits(), Ordering::Relaxed);
+        self.playback_speed_bits.store(
+            settings.playback_speed.clamp(0.5, 2.0).to_bits(),
+            Ordering::Relaxed,
+        );
         self.revision.fetch_add(1, Ordering::Release);
+    }
+
+    pub fn set_fade_gain(&self, gain: f32) {
+        self.fade_gain_bits
+            .store(gain.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+    }
+
+    pub fn fade_gain(&self) -> f32 {
+        f32::from_bits(self.fade_gain_bits.load(Ordering::Relaxed)).clamp(0.0, 1.0)
+    }
+
+    pub fn playback_speed(&self) -> f32 {
+        let s = f32::from_bits(self.playback_speed_bits.load(Ordering::Relaxed));
+        if s.is_finite() {
+            s.clamp(0.5, 2.0)
+        } else {
+            1.0
+        }
     }
 
     pub fn set_track_loudness(&self, loudness_db: Option<f32>) {
@@ -133,6 +166,7 @@ impl SharedDspParams {
             spatial_enabled: self.spatial_enabled.load(Ordering::Relaxed),
             loudness_norm_enabled: self.loudness_norm_enabled.load(Ordering::Relaxed),
             target_lufs: f32::from_bits(self.target_lufs_bits.load(Ordering::Relaxed)),
+            playback_speed: self.playback_speed(),
         }
     }
 
@@ -369,11 +403,11 @@ impl SpatialAudio {
     }
 }
 
-/// Catmull-Rom cubic resampler for interleaved stereo `f32` PCM frames when
-/// `source_rate != output_rate`. Returns newly resampled interleaved stereo frames.
+/// Catmull-Rom cubic resampler & playback-speed varispeed stage for interleaved stereo `f32` PCM frames.
 pub struct StereoResampler {
     in_rate: u32,
     out_rate: u32,
+    speed: f32,
     phase: f64,
     prev: [[f32; 2]; 4],
     primed: usize,
@@ -384,14 +418,25 @@ impl StereoResampler {
         Self {
             in_rate,
             out_rate,
+            speed: 1.0,
             phase: 0.0,
             prev: [[0.0; 2]; 4],
             primed: 0,
         }
     }
 
+    pub fn set_speed(&mut self, speed: f32) {
+        self.speed = if speed.is_finite() {
+            speed.clamp(0.5, 2.0)
+        } else {
+            1.0
+        };
+    }
+
     pub fn is_passthrough(&self) -> bool {
-        self.in_rate == self.out_rate || self.in_rate == 0 || self.out_rate == 0
+        self.in_rate == 0
+            || self.out_rate == 0
+            || (self.in_rate == self.out_rate && (self.speed - 1.0).abs() < 0.001)
     }
 
     pub fn reset(&mut self) {
@@ -406,7 +451,7 @@ impl StereoResampler {
             output.extend_from_slice(input);
             return;
         }
-        let step = self.in_rate as f64 / self.out_rate as f64;
+        let step = (self.in_rate as f64 * self.speed as f64) / self.out_rate as f64;
         for frame in input.chunks_exact(2) {
             self.prev[0] = self.prev[1];
             self.prev[1] = self.prev[2];
@@ -486,6 +531,22 @@ mod tests {
         assert!(
             (4780..=4820).contains(&out_frames),
             "expected ~4800 frames, got {out_frames}"
+        );
+    }
+
+    #[test]
+    fn stereo_resampler_scales_with_playback_speed() {
+        let mut resampler = StereoResampler::new(48_000, 48_000);
+        assert!(resampler.is_passthrough());
+        resampler.set_speed(1.5);
+        assert!(!resampler.is_passthrough());
+        let input = vec![0.4_f32; 4800 * 2];
+        let mut output = Vec::new();
+        resampler.process(&input, &mut output);
+        let out_frames = output.len() / 2;
+        assert!(
+            (3180..=3220).contains(&out_frames),
+            "expected ~3200 frames at 1.5x, got {out_frames}"
         );
     }
 }

@@ -1,5 +1,6 @@
-import { For, Show, createEffect, createMemo, onCleanup } from "solid-js";
-import type { LyricsResult } from "../lib/tauri";
+import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
+import { lyricsTranslate, type LyricsResult } from "../lib/tauri";
+import { hasPhoneticScript, romanizeLine } from "../lib/romanize";
 
 interface LyricsViewProps {
   lyrics: LyricsResult | null;
@@ -14,6 +15,13 @@ export function LyricsView(props: LyricsViewProps) {
   let lastScrolledIndex = -1;
   let scrollAnimRaf: number | undefined;
   let manualScrollUntil = 0;
+
+  const [romanizeOn, setRomanizeOn] = createSignal(false);
+  const [translateLang, setTranslateLang] = createSignal<"off" | "en" | "id">("off");
+  const [translating, setTranslating] = createSignal(false);
+  const [translatedLines, setTranslatedLines] = createSignal<string[]>([]);
+  const [translateError, setTranslateError] = createSignal("");
+  const translationCache = new Map<string, string[]>();
 
   const isReducedMotion = () => {
     const root = document.documentElement;
@@ -82,11 +90,55 @@ export function LyricsView(props: LyricsViewProps) {
   });
 
   createEffect(() => {
-    // Reset scroll tracker when track/lyrics payload changes
+    // Reset scroll tracker and cached translations when track/lyrics payload changes
     props.lyrics;
     lastScrolledIndex = -1;
     manualScrollUntil = 0;
+    setTranslatedLines([]);
+    setTranslateError("");
+    if (translateLang() !== "off") {
+      void runTranslate(translateLang() as "en" | "id");
+    }
   });
+
+  const lyricsHasPhonetic = createMemo(() => {
+    const lines = props.lyrics?.lines;
+    if (lines?.length) return lines.some((l) => hasPhoneticScript(l.text));
+    return hasPhoneticScript(props.lyrics?.plainLyrics || "");
+  });
+
+  const runTranslate = async (lang: "off" | "en" | "id") => {
+    setTranslateLang(lang);
+    setTranslateError("");
+    if (lang === "off") {
+      setTranslatedLines([]);
+      return;
+    }
+    const cur = props.lyrics;
+    if (!cur?.found) return;
+    const rawLines =
+      cur.lines.length > 0
+        ? cur.lines.map((l) => l.text)
+        : (cur.plainLyrics || "").split("\n");
+    if (rawLines.length === 0) return;
+
+    const cacheKey = `${cur.trackName}|${cur.source}|${lang}|${rawLines[0] ?? ""}`;
+    const hit = translationCache.get(cacheKey);
+    if (hit) {
+      setTranslatedLines(hit);
+      return;
+    }
+    setTranslating(true);
+    try {
+      const out = await lyricsTranslate(rawLines, lang);
+      translationCache.set(cacheKey, out);
+      setTranslatedLines(out);
+    } catch (e) {
+      setTranslateError(String(e));
+    } finally {
+      setTranslating(false);
+    }
+  };
 
   createEffect(() => {
     const idx = activeIndex();
@@ -145,10 +197,47 @@ export function LyricsView(props: LyricsViewProps) {
       </Show>
 
       <Show when={!props.loading && (props.lyrics?.lines.length ?? 0) > 0}>
-        <div class="lyrics-source-pill" style={{ "margin-bottom": "10px", opacity: 0.72 }}>
-          {props.lyrics!.source}
-          {props.lyrics!.wordSynced ? " · Word-synced" : " · Synced"}
+        <div class="lyrics-tools-bar">
+          <div class="lyrics-source-pill" style={{ opacity: 0.72 }}>
+            {props.lyrics!.source}
+            {props.lyrics!.wordSynced ? " · Word-synced" : " · Synced"}
+          </div>
+          <div class="lyrics-tool-chips">
+            <Show when={lyricsHasPhonetic()}>
+              <button
+                type="button"
+                classList={{ "lyrics-mini-chip": true, active: romanizeOn() }}
+                onClick={() => setRomanizeOn((v) => !v)}
+                title="Show Kana / Hangul Romanization"
+              >
+                Romaji
+              </button>
+            </Show>
+            <button
+              type="button"
+              classList={{ "lyrics-mini-chip": true, active: translateLang() === "id" }}
+              disabled={translating()}
+              onClick={() => void runTranslate(translateLang() === "id" ? "off" : "id")}
+              title="Translate lyrics to Indonesian"
+            >
+              {translating() && translateLang() === "id" ? "..." : "ID"}
+            </button>
+            <button
+              type="button"
+              classList={{ "lyrics-mini-chip": true, active: translateLang() === "en" }}
+              disabled={translating()}
+              onClick={() => void runTranslate(translateLang() === "en" ? "off" : "en")}
+              title="Translate lyrics to English"
+            >
+              {translating() && translateLang() === "en" ? "..." : "EN"}
+            </button>
+          </div>
         </div>
+        <Show when={translateError()}>
+          <div class="secondary" style={{ "font-size": "11px", "margin-bottom": "8px", color: "#fca5a5" }}>
+            {translateError()}
+          </div>
+        </Show>
         <div class="lyrics-lines">
           <For each={props.lyrics?.lines ?? []}>
             {(line, idx) => {
@@ -160,6 +249,9 @@ export function LyricsView(props: LyricsViewProps) {
               const isPast = () => idx() < activeIndex();
               const isNear = () => dist() === 1;
               const isFar = () => dist() >= 3;
+              const romaji = () => (romanizeOn() ? romanizeLine(line.text) : null);
+              const tlLine = () =>
+                translateLang() !== "off" ? translatedLines()[idx()]?.trim() : "";
               return (
                 <button
                   type="button"
@@ -177,7 +269,13 @@ export function LyricsView(props: LyricsViewProps) {
                   }}
                   title="Jump to this line"
                 >
-                  {line.text || "..."}
+                  <div>{line.text || "..."}</div>
+                  <Show when={romaji()}>
+                    <div class="lyric-sub lyric-romaji">{romaji()}</div>
+                  </Show>
+                  <Show when={tlLine() && tlLine() !== line.text.trim()}>
+                    <div class="lyric-sub lyric-translation">{tlLine()}</div>
+                  </Show>
                 </button>
               );
             }}

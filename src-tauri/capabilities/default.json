@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default capabilities for BitChord main window",
-  "windows": ["main"],
+  "description": "Default capabilities for FungChord main and OSD lyrics windows",
+  "windows": ["main", "osd-lyrics"],
   "permissions": [
     "core:default"
   ]

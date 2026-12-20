@@ -260,6 +260,10 @@ impl AudioEngine {
         recompute_bit_perfect_status(&mut st, &self.dsp_params);
     }
 
+    pub fn set_fade_gain(&self, gain: f32) {
+        self.dsp_params.set_fade_gain(gain);
+    }
+
     pub fn get_dsp(&self) -> DspSettings {
         self.dsp_params.snapshot()
     }
@@ -282,11 +286,18 @@ fn recompute_bit_perfect_status(st: &mut AudioPipelineState, dsp: &SharedDspPara
     let bp_req = dsp.bit_perfect.load(Ordering::Relaxed);
     let vol = f32::from_bits(dsp.volume_bits.load(Ordering::Relaxed));
     let muted = dsp.muted.load(Ordering::Relaxed);
+    let speed = dsp.playback_speed();
+    let fade = dsp.fade_gain();
     let exclusive = st.effective_mode == AudioOutputMode::WasapiExclusive;
     st.bit_perfect_requested = bp_req;
     st.dsp_bypass = bp_req;
-    st.bit_perfect_active =
-        bp_req && exclusive && !st.resampling && !muted && vol >= 0.999;
+    st.bit_perfect_active = bp_req
+        && exclusive
+        && !st.resampling
+        && !muted
+        && vol >= 0.999
+        && (speed - 1.0).abs() < 0.001
+        && fade >= 0.999;
 }
 
 fn codec_info(codec: symphonia::core::codecs::CodecType) -> (&'static str, bool) {
@@ -863,18 +874,29 @@ fn run_playback_thread(
     }
 
     let mut resampler = StereoResampler::new(source_rate, output_rate);
+    resampler.set_speed(dsp_params.playback_speed());
     let mut eq = ParametricEq::standard_10_band(output_rate as f32);
     let mut spatial = SpatialAudio::new(output_rate);
     let mut last_dsp_rev = 0u64;
+    let mut last_played_frames = 0u64;
+    let mut accumulated_source_ms = 0.0_f64;
 
     let mut sample_buf: Option<SampleBuffer<f32>> = None;
     let mut stereo_scratch = Vec::<f32>::with_capacity(8192);
     let mut resampled_scratch = Vec::<f32>::with_capacity(8192);
 
     while !stop_flag.load(Ordering::Acquire) {
-        // Update playback clock position from frames actually consumed by the output device.
-        let elapsed_ms = played_frames.load(Ordering::Relaxed) * 1000 / output_rate as u64;
-        let current_pos_ms = base_position_ms.load(Ordering::Relaxed) + elapsed_ms;
+        // Update playback clock position from frames actually consumed by the output device, scaled by speed.
+        let now_frames = played_frames.load(Ordering::Relaxed);
+        let delta_frames = now_frames.saturating_sub(last_played_frames);
+        last_played_frames = now_frames;
+        let active_speed = if dsp_params.bit_perfect.load(Ordering::Relaxed) {
+            1.0
+        } else {
+            dsp_params.playback_speed() as f64
+        };
+        accumulated_source_ms += (delta_frames as f64 * 1000.0 / output_rate as f64) * active_speed;
+        let current_pos_ms = base_position_ms.load(Ordering::Relaxed) + accumulated_source_ms as u64;
         {
             let mut st = state.lock().unwrap();
             st.position_ms = current_pos_ms;
@@ -899,6 +921,8 @@ fn run_playback_thread(
                 resampler.reset();
                 base_position_ms.store(pending_seek, Ordering::Relaxed);
                 played_frames.store(0, Ordering::Relaxed);
+                last_played_frames = 0;
+                accumulated_source_ms = 0.0;
                 let mut st = state.lock().unwrap();
                 st.position_ms = pending_seek;
             }
@@ -974,10 +998,12 @@ fn run_playback_thread(
             let bypass = snap.bit_perfect;
             eq.update_10_band(&snap.band_gains_db, snap.preamp_db, snap.eq_enabled && !bypass);
             spatial.enabled = snap.spatial_enabled && !bypass;
+            resampler.set_speed(if bypass { 1.0 } else { snap.playback_speed });
         }
 
         let bp = dsp_params.bit_perfect.load(Ordering::Relaxed);
         let muted = dsp_params.muted.load(Ordering::Relaxed);
+        let fade_gain = dsp_params.fade_gain();
         if muted {
             resampled_scratch.fill(0.0);
         } else if !bp {
@@ -985,11 +1011,15 @@ fn run_playback_thread(
             spatial.process_interleaved_stereo(&mut resampled_scratch);
             let vol = f32::from_bits(dsp_params.volume_bits.load(Ordering::Relaxed));
             let loud_db = dsp_params.compute_loudness_gain_db();
-            let total_gain = vol * 10.0_f32.powf(loud_db / 20.0);
+            let total_gain = vol * fade_gain * 10.0_f32.powf(loud_db / 20.0);
             if (total_gain - 1.0).abs() > 0.001 {
                 for s in &mut resampled_scratch {
                     *s = (*s * total_gain).clamp(-1.0, 1.0);
                 }
+            }
+        } else if fade_gain < 0.999 {
+            for s in &mut resampled_scratch {
+                *s = (*s * fade_gain).clamp(-1.0, 1.0);
             }
         }
 
@@ -1007,8 +1037,17 @@ fn run_playback_thread(
     // Wait briefly for remaining ring-buffer samples to drain at natural EOF.
     if !stop_flag.load(Ordering::Acquire) {
         while producer.occupied_len() > 0 && !stop_flag.load(Ordering::Acquire) {
-            let elapsed_ms = played_frames.load(Ordering::Relaxed) * 1000 / output_rate as u64;
-            let pos = base_position_ms.load(Ordering::Relaxed) + elapsed_ms;
+            let now_frames = played_frames.load(Ordering::Relaxed);
+            let delta_frames = now_frames.saturating_sub(last_played_frames);
+            last_played_frames = now_frames;
+            let active_speed = if dsp_params.bit_perfect.load(Ordering::Relaxed) {
+                1.0
+            } else {
+                dsp_params.playback_speed() as f64
+            };
+            accumulated_source_ms +=
+                (delta_frames as f64 * 1000.0 / output_rate as f64) * active_speed;
+            let pos = base_position_ms.load(Ordering::Relaxed) + accumulated_source_ms as u64;
             state.lock().unwrap().position_ms = pos;
             thread::sleep(Duration::from_millis(20));
         }

@@ -66,6 +66,7 @@ export interface DspSettings {
   spatialEnabled: boolean;
   loudnessNormEnabled: boolean;
   targetLufs: number;
+  playbackSpeed: number;
 }
 
 export type SearchFilter =
@@ -334,6 +335,9 @@ export async function audioUpdateDsp(settings: DspSettings): Promise<DspSettings
   return audioGetDsp();
 }
 
+export const audioSetFadeGain = (gain: number) =>
+  invoke<void>("audio_set_fade_gain", { gain });
+
 export const ytSessionStatus = () => invoke<YtSessionStatus>("yt_session_status");
 export const ytOpenSignin = () => invoke<void>("yt_open_signin");
 export const ytCompleteSignin = () => invoke<YtSessionStatus>("yt_complete_signin");
@@ -436,6 +440,68 @@ export const lyricsGet = (
 
 export const lyricsTestProvider = (name: string, url: string) =>
   invoke<LyricsProviderTestResult>("lyrics_test_provider", { name, url });
+
+export const lyricsTranslate = (lines: string[], targetLang: string) =>
+  invoke<string[]>("lyrics_translate", { lines, targetLang });
+
+export interface CrossQueueItem {
+  videoId: string;
+  title: string;
+  artist: string;
+  duration?: string | null;
+  thumbnailUrl?: string | null;
+}
+
+export interface CrossControlPlaybackSnapshot {
+  title: string | null;
+  artist: string | null;
+  thumbnailUrl: string | null;
+  videoId: string | null;
+  isPlaying: boolean;
+  isPaused: boolean;
+  positionMs: number;
+  durationMs: number;
+  volume: number;
+  playbackSpeed: number;
+  queue: CrossQueueItem[];
+}
+
+export interface CrossControlStatus {
+  running: boolean;
+  port: number;
+  urls: string[];
+  connectedClients: number;
+  lastError: string | null;
+}
+
+export interface CrossControlCommand {
+  action: string;
+  value?: unknown;
+}
+
+export const crossControlStatus = () =>
+  invoke<CrossControlStatus>("cross_control_status");
+export const crossControlStart = (port?: number | null) =>
+  invoke<CrossControlStatus>("cross_control_start", { port: port ?? null });
+export const crossControlStop = () =>
+  invoke<CrossControlStatus>("cross_control_stop");
+export const crossControlUpdateState = (snapshot: CrossControlPlaybackSnapshot) =>
+  invoke<void>("cross_control_update_state", { snapshot });
+
+export const osSetTrayBehavior = (minimizeToTray: boolean) =>
+  invoke<void>("os_set_tray_behavior", { minimizeToTray });
+export const osSetMediaKeys = (enabled: boolean) =>
+  invoke<void>("os_set_media_keys", { enabled });
+
+export const osdLyricsToggle = (open: boolean) =>
+  invoke<boolean>("osd_lyrics_toggle", { open });
+export const osdLyricsUpdate = (payload: {
+  title: string;
+  artist: string;
+  line: string;
+  nextLine: string;
+  isPlaying: boolean;
+}) => invoke<void>("osd_lyrics_update", { payload });
 
 export const setWindowTheme = (dark: boolean) =>
   invoke<void>("set_window_theme", { dark });

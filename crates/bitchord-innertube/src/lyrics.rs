@@ -1159,6 +1159,61 @@ async fn search_lrclib(
         .filter(|r| r.found))
 }
 
+/// On-demand batch translation of lyric lines into `target_lang` (e.g. `"en"`, `"id"`)
+/// via the public `translate.googleapis.com` gtx endpoint, preserving line order.
+pub async fn translate_lyric_lines(
+    http: &reqwest::Client,
+    lines: Vec<String>,
+    target_lang: &str,
+) -> Result<Vec<String>, LyricsError> {
+    if lines.is_empty() {
+        return Ok(Vec::new());
+    }
+    let tl = match target_lang.trim().to_ascii_lowercase().as_str() {
+        "id" | "indonesian" | "bahasa indonesia" => "id",
+        "ja" | "japanese" => "ja",
+        "ko" | "korean" => "ko",
+        _ => "en",
+    };
+
+    let joined = lines.join("\n");
+    let resp = http
+        .get("https://translate.googleapis.com/translate_a/single")
+        .header(reqwest::header::USER_AGENT, USER_AGENT)
+        .query(&[
+            ("client", "gtx"),
+            ("sl", "auto"),
+            ("tl", tl),
+            ("dt", "t"),
+            ("q", joined.as_str()),
+        ])
+        .timeout(Duration::from_secs(10))
+        .send()
+        .await?;
+    if !resp.status().is_success() {
+        return Ok(lines);
+    }
+
+    let body: Value = resp.json().await.unwrap_or(Value::Null);
+    let mut combined = String::new();
+    if let Some(arr) = body.get(0).and_then(|v| v.as_array()) {
+        for seg in arr {
+            if let Some(piece) = seg.get(0).and_then(|v| v.as_str()) {
+                combined.push_str(piece);
+            }
+        }
+    }
+    if combined.trim().is_empty() {
+        return Ok(lines);
+    }
+    let mut translated: Vec<String> = combined.split('\n').map(|s| s.trim().to_string()).collect();
+    while translated.len() < lines.len() {
+        translated.push(String::new());
+    }
+    translated.truncate(lines.len());
+    Ok(translated)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

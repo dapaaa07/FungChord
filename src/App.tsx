@@ -74,6 +74,8 @@ import {
   type AudioOutputMode,
   type AudioPipelineState,
   type AudioQuality,
+  type CrossControlCommand,
+  type CrossControlStatus,
   type DiscordRpcStatus,
   type DownloadedTrackInfo,
   type DspSettings,
@@ -103,9 +105,14 @@ import {
   audioPlayUrl,
   audioResume,
   audioSeekMs,
+  audioSetFadeGain,
   audioSetOutputConfig,
   audioStop,
   audioUpdateDsp,
+  crossControlStart,
+  crossControlStatus,
+  crossControlStop,
+  crossControlUpdateState,
   discordProbeIpc,
   discordUpdatePresence,
   downloadsDefaultDir,
@@ -119,6 +126,10 @@ import {
   listAudioDevices,
   lyricsGet,
   lyricsTestProvider,
+  osSetMediaKeys,
+  osSetTrayBehavior,
+  osdLyricsToggle,
+  osdLyricsUpdate,
   partyControl,
   partyCreate,
   partyHostStart,
@@ -535,6 +546,29 @@ export function App() {
   const [addonTestResult, setAddonTestResult] = createSignal<AddonTestResult | null>(null);
   const [addonTesting, setAddonTesting] = createSignal(false);
   const [autoAdvanceEnabled, setAutoAdvanceEnabled] = createSignal(true);
+  const [crossfadeSecs, setCrossfadeSecs] = createSignal<number>(
+    Number(localStorage.getItem("bitchord_crossfade_secs") || "0") || 0
+  );
+  const [sleepTimerMode, setSleepTimerMode] = createSignal<"off" | "track" | "timer">("off");
+  const [sleepEndAtMs, setSleepEndAtMs] = createSignal<number | null>(null);
+  const [sleepRemainingLabel, setSleepRemainingLabel] = createSignal("");
+  const [minimizeToTray, setMinimizeToTray] = createSignal<boolean>(
+    localStorage.getItem("bitchord_minimize_to_tray") === "1"
+  );
+  const [mediaKeysEnabled, setMediaKeysEnabled] = createSignal<boolean>(
+    localStorage.getItem("bitchord_media_keys") !== "0"
+  );
+  const [osdLyricsOpen, setOsdLyricsOpen] = createSignal(false);
+  const [crossStatus, setCrossStatus] = createSignal<CrossControlStatus | null>(null);
+  const [crossPortInput, setCrossPortInput] = createSignal(
+    localStorage.getItem("bitchord_cross_port") || "9753"
+  );
+  const [crossAutoStart, setCrossAutoStart] = createSignal(
+    localStorage.getItem("bitchord_cross_autostart") === "1"
+  );
+  const [crossBusy, setCrossBusy] = createSignal(false);
+  const [crossMsg, setCrossMsg] = createSignal("");
+  const [backupStatusMsg, setBackupStatusMsg] = createSignal("");
   const [explicitContentAllowed, setExplicitContentAllowed] = createSignal(true);
   const [appLanguage, setAppLanguage] = createSignal("English");
   const [subscribedArtists, setSubscribedArtists] = createSignal<SubscribedArtist[]>(
@@ -571,6 +605,7 @@ export function App() {
     spatialEnabled: false,
     loudnessNormEnabled: true,
     targetLufs: -14,
+    playbackSpeed: 1,
   });
 
   // Local Files & YouTube Session
@@ -1657,6 +1692,12 @@ export function App() {
         const durationHint = resolved.player.lengthSeconds
           ? Number(resolved.player.lengthSeconds) * 1000
           : parseDurationHintMs(track.duration);
+        const cf = crossfadeSecs();
+        if (cf > 0) {
+          void audioSetFadeGain(0.25);
+        } else {
+          void audioSetFadeGain(1.0);
+        }
         const state = resolved.cachedFilePath
           ? await audioPlayFile(
               resolved.cachedFilePath,
@@ -1672,6 +1713,16 @@ export function App() {
             );
         manualStopLock = false;
         setAudioState(state);
+        if (cf > 0 && !state.lastError) {
+          const steps = 12;
+          const totalFadeInMs = Math.min(cf, 3) * 1000;
+          for (let i = 1; i <= steps; i++) {
+            window.setTimeout(
+              () => void audioSetFadeGain(0.25 + (0.75 * i) / steps),
+              Math.round((totalFadeInMs * i) / steps)
+            );
+          }
+        }
         if (state.lastError) {
           setStatusError(state.lastError);
         } else {
@@ -1767,6 +1818,113 @@ export function App() {
     } else {
       await playTrack(STARTER_PICKS[0]);
     }
+  };
+
+  const setSleepTimer = (mode: "off" | "track" | "timer", minutes = 0) => {
+    setSleepTimerMode(mode);
+    if (mode === "timer" && minutes > 0) {
+      setSleepEndAtMs(Date.now() + minutes * 60_000);
+      setSleepRemainingLabel(`${minutes}:00`);
+    } else if (mode === "track") {
+      setSleepEndAtMs(null);
+      setSleepRemainingLabel("End track");
+    } else {
+      setSleepEndAtMs(null);
+      setSleepRemainingLabel("");
+      void audioSetFadeGain(1.0);
+    }
+  };
+
+  const toggleOsdLyrics = async (nextOpen?: boolean) => {
+    const target = nextOpen ?? !osdLyricsOpen();
+    try {
+      const opened = await osdLyricsToggle(target);
+      setOsdLyricsOpen(opened);
+    } catch (e) {
+      setStatusError(String(e));
+    }
+  };
+
+  const pushCrossSnapshot = async (st?: AudioPipelineState) => {
+    const cs = crossStatus();
+    if (!cs?.running) return;
+    const audio = st ?? audioState();
+    const cur = currentTrack();
+    try {
+      await crossControlUpdateState({
+        title: cur?.title ?? audio.title ?? null,
+        artist: cur?.artist ?? audio.artist ?? null,
+        thumbnailUrl: cur?.thumbnailUrl ?? null,
+        videoId: cur?.videoId ?? null,
+        isPlaying: audio.isPlaying,
+        isPaused: audio.isPaused,
+        positionMs: audio.positionMs,
+        durationMs: activeDurationMs(),
+        volume: dsp().volume,
+        playbackSpeed: dsp().playbackSpeed ?? 1,
+        queue: queue().slice(0, 20).map((t) => ({
+          videoId: t.videoId,
+          title: t.title,
+          artist: t.artist,
+          duration: t.duration ?? null,
+          thumbnailUrl: t.thumbnailUrl ?? null,
+        })),
+      });
+    } catch {
+      // Ignore transient push errors
+    }
+  };
+
+  const handleCrossControlCommand = async (cmd: CrossControlCommand) => {
+    switch (cmd.action) {
+      case "toggle_play":
+        await togglePlayPause();
+        break;
+      case "play":
+        if (audioState().isPlaying && audioState().isPaused) {
+          setAudioState(await audioResume());
+        } else if (!audioState().isPlaying) {
+          await togglePlayPause();
+        }
+        break;
+      case "pause":
+        if (audioState().isPlaying && !audioState().isPaused) {
+          setAudioState(await audioPause());
+        }
+        break;
+      case "next":
+        await playNextInQueue();
+        break;
+      case "prev":
+        await playPrevTrack();
+        break;
+      case "seek_ms": {
+        const ms = Number(cmd.value);
+        if (Number.isFinite(ms)) {
+          setAudioState(await audioSeekMs(ms));
+        }
+        break;
+      }
+      case "set_volume": {
+        const vol = Number(cmd.value);
+        if (Number.isFinite(vol)) {
+          await applyDsp({ volume: Math.max(0, Math.min(1, vol)) });
+        }
+        break;
+      }
+      case "play_queue_index": {
+        const idx = Number(cmd.value);
+        const q = queue();
+        if (Number.isInteger(idx) && idx >= 0 && idx < q.length) {
+          const picked = q[idx];
+          const remaining = q.filter((_, i) => i !== idx);
+          setQueue(remaining);
+          await playTrack(picked, { keepQueue: remaining.length > 0 });
+        }
+        break;
+      }
+    }
+    void pushCrossSnapshot();
   };
 
   let lastPartyAppliedSeq = -1;
@@ -1950,6 +2108,14 @@ export function App() {
       }
       await refreshDownloadsList(activeDlDir);
       await refreshSongCacheStats();
+      osSetTrayBehavior(minimizeToTray()).catch(() => {});
+      osSetMediaKeys(mediaKeysEnabled()).catch(() => {});
+      if (crossAutoStart()) {
+        const p = Number(crossPortInput()) || 9753;
+        crossControlStart(p).then(setCrossStatus).catch(() => {});
+      } else {
+        crossControlStatus().then(setCrossStatus).catch(() => {});
+      }
     } catch (e) {
       setStatusError(String(e));
     }
@@ -1961,6 +2127,8 @@ export function App() {
     let lastStatFlushAt = Date.now();
     let lastTickAt = Date.now();
     let pendingSecs = 0;
+    let lastCrossPushAt = 0;
+    let lastOsdKey = "";
     let pollTimeoutId: number | undefined;
     let disposed = false;
 
@@ -2076,19 +2244,85 @@ export function App() {
           }
         }
 
+        // Smooth Crossfade fade-out approaching EOF + Sleep Timer countdown + Cross Control / OSD sync
+        const stMode = sleepTimerMode();
+        if (stMode === "timer" && sleepEndAtMs()) {
+          const remMs = sleepEndAtMs()! - Date.now();
+          if (remMs <= 0) {
+            setSleepTimer("off");
+            if (isActivelyPlaying) {
+              setAudioState(await audioPause());
+              syncDiscordPresence(currentTrack(), false);
+            }
+            void audioSetFadeGain(1.0);
+          } else {
+            const totalSec = Math.ceil(remMs / 1000);
+            const m = Math.floor(totalSec / 60);
+            const s = totalSec % 60;
+            setSleepRemainingLabel(`${m}:${String(s).padStart(2, "0")}`);
+            if (remMs <= 5000 && isActivelyPlaying) {
+              void audioSetFadeGain(Math.max(0.05, remMs / 5000));
+            }
+          }
+        } else if (crossfadeSecs() > 0 && isActivelyPlaying && !next.isBuffering && queue().length > 0) {
+          const totalDur = next.durationMs ?? activeDurationMs();
+          if (totalDur > 0) {
+            const remMs = totalDur - next.positionMs;
+            const cfMs = crossfadeSecs() * 1000;
+            if (remMs > 0 && remMs <= cfMs) {
+              void audioSetFadeGain(Math.max(0.15, Math.min(1, remMs / cfMs)));
+            }
+          }
+        }
+
+        if (crossStatus()?.running && Date.now() - lastCrossPushAt >= 850) {
+          lastCrossPushAt = Date.now();
+          void pushCrossSnapshot(next);
+        }
+
+        if (osdLyricsOpen()) {
+          const cur = currentTrack();
+          const lines = lyrics()?.lines ?? [];
+          let activeIdx = -1;
+          for (let i = 0; i < lines.length; i++) {
+            if (lines[i].timeMs <= next.positionMs + 200) activeIdx = i;
+            else break;
+          }
+          const curLine =
+            activeIdx >= 0
+              ? lines[activeIdx]?.text || "♪"
+              : lines.length > 0
+              ? "…"
+              : lyrics()?.plainLyrics?.split("\n")[0] || "Instrumental / No synced lyrics";
+          const nextLine = activeIdx >= 0 && activeIdx + 1 < lines.length ? lines[activeIdx + 1]?.text || "" : "";
+          const osdKey = `${cur?.videoId ?? ""}|${activeIdx}|${isActivelyPlaying}|${curLine}`;
+          if (osdKey !== lastOsdKey) {
+            lastOsdKey = osdKey;
+            void osdLyricsUpdate({
+              title: cur?.title || next.title || "FungChord",
+              artist: cur?.artist || next.artist || "",
+              line: curLine,
+              nextLine,
+              isPlaying: isActivelyPlaying,
+            });
+          }
+        }
+
         if (
           finishedCleanly &&
           !next.lastError &&
           !manualStopLock &&
-          !advancingAuto &&
-          autoAdvanceEnabled() &&
-          queue().length > 0
+          !advancingAuto
         ) {
-          advancingAuto = true;
-          try {
-            await playNextInQueue();
-          } finally {
-            advancingAuto = false;
+          if (sleepTimerMode() === "track") {
+            setSleepTimer("off");
+          } else if (autoAdvanceEnabled() && queue().length > 0) {
+            advancingAuto = true;
+            try {
+              await playNextInQueue();
+            } finally {
+              advancingAuto = false;
+            }
           }
         }
       } catch {
@@ -2166,6 +2400,19 @@ export function App() {
     const unlistenPartyPromise = listen<PartySessionView>("party://update", (ev) => {
       void applyIncomingPartyUpdate(ev.payload);
     });
+    const unlistenMediaKeyPromise = listen<string>("os://media-key", (ev) => {
+      const act = ev.payload;
+      if (act === "play_pause") void togglePlayPause();
+      else if (act === "next") void playNextInQueue();
+      else if (act === "prev") void playPrevTrack();
+      else if (act === "stop") {
+        manualStopLock = true;
+        void audioStop().then(setAudioState);
+      }
+    });
+    const unlistenCrossPromise = listen<CrossControlCommand>("cross://command", (ev) => {
+      if (ev.payload) void handleCrossControlCommand(ev.payload);
+    });
 
     onCleanup(() => {
       disposed = true;
@@ -2173,6 +2420,8 @@ export function App() {
       if (suggestionTimer !== undefined) window.clearTimeout(suggestionTimer);
       window.removeEventListener("keydown", onKeyDown);
       void unlistenPartyPromise.then((unlisten) => unlisten());
+      void unlistenMediaKeyPromise.then((unlisten) => unlisten());
+      void unlistenCrossPromise.then((unlisten) => unlisten());
     });
   });
 
@@ -4960,6 +5209,43 @@ export function App() {
                   a.download = `fungchord-backup-${new Date().toISOString().slice(0, 10)}.json`;
                   a.click();
                   URL.revokeObjectURL(url);
+                  setBackupStatusMsg("Backup exported as JSON.");
+                };
+
+                const importBackupJson = async (file: File) => {
+                  try {
+                    const text = await file.text();
+                    const parsed = JSON.parse(text) as {
+                      playlists?: LocalPlaylist[];
+                      history?: SearchTrackResult[];
+                      listenStats?: ListenStats;
+                      subscribedArtists?: SubscribedArtist[];
+                    };
+                    let restoredCount = 0;
+                    if (Array.isArray(parsed.playlists)) {
+                      setPlaylists(parsed.playlists);
+                      restoredCount += parsed.playlists.length;
+                    }
+                    if (Array.isArray(parsed.history)) {
+                      setHistoryTracks(parsed.history);
+                      restoredCount += parsed.history.length;
+                    }
+                    if (parsed.listenStats && typeof parsed.listenStats === "object") {
+                      setListenStats(parsed.listenStats);
+                      localStorage.setItem("bitchord_listen_stats", JSON.stringify(parsed.listenStats));
+                    }
+                    if (Array.isArray(parsed.subscribedArtists)) {
+                      setSubscribedArtists(parsed.subscribedArtists);
+                    }
+                    setBackupStatusMsg(
+                      `Restored backup (${parsed.playlists?.length ?? 0} playlists, ${parsed.history?.length ?? 0} history tracks, ${parsed.subscribedArtists?.length ?? 0} artists).`
+                    );
+                    if (restoredCount === 0 && !parsed.listenStats) {
+                      setBackupStatusMsg("Backup loaded, no library items found in JSON.");
+                    }
+                  } catch (e) {
+                    setBackupStatusMsg(`Failed to import backup: ${String(e)}`);
+                  }
                 };
 
                 return (
@@ -6564,6 +6850,77 @@ export function App() {
                             onClick={() => void applyDsp({ bitPerfect: !dsp().bitPerfect })}
                           />
                         </div>
+                        <div class="kv-row">
+                          <span>Playback Speed ({(dsp().playbackSpeed ?? 1).toFixed(2)}×)</span>
+                          <div class="chip-row">
+                            {[0.75, 1, 1.25, 1.5, 2].map((spd) => (
+                              <button
+                                type="button"
+                                classList={{
+                                  chip: true,
+                                  active: Math.abs((dsp().playbackSpeed ?? 1) - spd) < 0.02,
+                                }}
+                                onClick={() => void applyDsp({ playbackSpeed: spd })}
+                              >
+                                {spd}×
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                        <div class="kv-row">
+                          <span>
+                            Smooth Crossfade ({crossfadeSecs() === 0 ? "Off" : `${crossfadeSecs()}s`})
+                          </span>
+                          <input
+                            type="range"
+                            min={0}
+                            max={8}
+                            step={1}
+                            value={crossfadeSecs()}
+                            onInput={(e) => {
+                              const v = Number(e.currentTarget.value);
+                              setCrossfadeSecs(v);
+                              localStorage.setItem("bitchord_crossfade_secs", String(v));
+                              if (v === 0) void audioSetFadeGain(1.0);
+                            }}
+                            style={{ width: "140px", "accent-color": "var(--nav-accent)" }}
+                          />
+                        </div>
+                        <div class="kv-row" style={{ "align-items": "flex-start", "flex-direction": "column", gap: "8px" }}>
+                          <div style={{ display: "flex", width: "100%", "justify-content": "space-between", "align-items": "center" }}>
+                            <span>Sleep Timer</span>
+                            <Show when={sleepTimerMode() !== "off"}>
+                              <strong style={{ color: "var(--nav-accent)", "font-size": "12px" }}>
+                                {sleepRemainingLabel() || "Active"}
+                              </strong>
+                            </Show>
+                          </div>
+                          <div class="chip-row">
+                            <button
+                              type="button"
+                              classList={{ chip: true, active: sleepTimerMode() === "off" }}
+                              onClick={() => setSleepTimer("off")}
+                            >
+                              Off
+                            </button>
+                            <button
+                              type="button"
+                              classList={{ chip: true, active: sleepTimerMode() === "track" }}
+                              onClick={() => setSleepTimer("track")}
+                            >
+                              End of track
+                            </button>
+                            {[15, 30, 45, 60].map((mins) => (
+                              <button
+                                type="button"
+                                class="chip"
+                                onClick={() => setSleepTimer("timer", mins)}
+                              >
+                                {mins}m
+                              </button>
+                            ))}
+                          </div>
+                        </div>
                         <div style={{ "margin-top": "12px" }}>
                           <button
                             type="button"
@@ -6860,16 +7217,35 @@ export function App() {
                       <div class="astra-card">
                         <h3>Backup &amp; Restore</h3>
                         <p class="secondary">
-                          Export your playlists, listening stats, history, and subscribed artists as JSON.
+                          Export or restore your playlists, listening stats, history, and subscribed artists as JSON.
                         </p>
-                        <button
-                          type="button"
-                          class="pill-btn primary"
-                          style={{ "margin-top": "10px" }}
-                          onClick={exportBackupJson}
-                        >
-                          Export FungChord Backup (.json)
-                        </button>
+                        <div style={{ display: "flex", gap: "10px", "flex-wrap": "wrap", "margin-top": "12px" }}>
+                          <button
+                            type="button"
+                            class="pill-btn primary"
+                            onClick={exportBackupJson}
+                          >
+                            Export FungChord Backup (.json)
+                          </button>
+                          <label class="pill-btn" style={{ cursor: "pointer" }}>
+                            Restore from Backup (.json)
+                            <input
+                              type="file"
+                              accept=".json,application/json"
+                              style={{ display: "none" }}
+                              onChange={(e) => {
+                                const f = e.currentTarget.files?.[0];
+                                if (f) void importBackupJson(f);
+                                e.currentTarget.value = "";
+                              }}
+                            />
+                          </label>
+                        </div>
+                        <Show when={backupStatusMsg()}>
+                          <p class="secondary" style={{ "margin-top": "10px", "font-size": "12.5px", color: "var(--nav-accent)" }}>
+                            {backupStatusMsg()}
+                          </p>
+                        </Show>
                       </div>
                     </Show>
 
@@ -6916,8 +7292,42 @@ export function App() {
                           />
                         </div>
                         <div class="kv-row">
+                          <span>Minimize to System Tray on Close</span>
+                          <button
+                            type="button"
+                            classList={{ "settings-switch": true, on: minimizeToTray() }}
+                            onClick={() => {
+                              const next = !minimizeToTray();
+                              setMinimizeToTray(next);
+                              localStorage.setItem("bitchord_minimize_to_tray", next ? "1" : "0");
+                              void osSetTrayBehavior(next);
+                            }}
+                          />
+                        </div>
+                        <div class="kv-row">
+                          <span>Global Windows Multimedia Keys (Play/Next/Prev)</span>
+                          <button
+                            type="button"
+                            classList={{ "settings-switch": true, on: mediaKeysEnabled() }}
+                            onClick={() => {
+                              const next = !mediaKeysEnabled();
+                              setMediaKeysEnabled(next);
+                              localStorage.setItem("bitchord_media_keys", next ? "1" : "0");
+                              void osSetMediaKeys(next);
+                            }}
+                          />
+                        </div>
+                        <div class="kv-row">
+                          <span>Floating Desktop Lyrics Window (Always on Top)</span>
+                          <button
+                            type="button"
+                            classList={{ "settings-switch": true, on: osdLyricsOpen() }}
+                            onClick={() => void toggleOsdLyrics()}
+                          />
+                        </div>
+                        <div class="kv-row">
                           <span>Windows DWM Mica Backdrop</span>
-                          <strong>Enabled</strong>
+                          <strong>{potatoMode() ? "Bypassed (Potato)" : "Enabled"}</strong>
                         </div>
                       </div>
                     </Show>
@@ -7242,10 +7652,116 @@ export function App() {
 
                     <Show when={sec() === "Cross Control Settings"}>
                       <div class="astra-card">
-                        <h3>{sec()}</h3>
-                        <p class="secondary" style={{ margin: 0 }}>
-                          Planned companion sync feature for FungChord Desktop. Core playback, library, and WASAPI audio engine are active.
+                        <h3>Cross Control (LAN Remote)</h3>
+                        <p class="secondary" style={{ "margin-bottom": "12px" }}>
+                          Control FungChord Desktop over Wi-Fi from your phone browser or BitChord Android companion via native Rust Axum HTTP + WebSocket.
                         </p>
+                        <div class="kv-row">
+                          <span>Remote Server Status</span>
+                          <strong>
+                            {crossStatus()?.running
+                              ? `Running on :${crossStatus()!.port} (${crossStatus()!.connectedClients} connected)`
+                              : "Stopped"}
+                          </strong>
+                        </div>
+                        <div class="kv-row">
+                          <span>Start automatically when app launches</span>
+                          <button
+                            type="button"
+                            classList={{ "settings-switch": true, on: crossAutoStart() }}
+                            onClick={() => {
+                              const next = !crossAutoStart();
+                              setCrossAutoStart(next);
+                              localStorage.setItem("bitchord_cross_autostart", next ? "1" : "0");
+                            }}
+                          />
+                        </div>
+                        <div style={{ display: "flex", gap: "8px", "margin-top": "10px", "align-items": "center" }}>
+                          <input
+                            type="number"
+                            class="addon-input"
+                            style={{ width: "120px", height: "38px" }}
+                            value={crossPortInput()}
+                            onInput={(e) => {
+                              setCrossPortInput(e.currentTarget.value);
+                              localStorage.setItem("bitchord_cross_port", e.currentTarget.value);
+                            }}
+                            placeholder="9753"
+                          />
+                          <Show
+                            when={crossStatus()?.running}
+                            fallback={
+                              <button
+                                type="button"
+                                class="pill-btn primary"
+                                disabled={crossBusy()}
+                                onClick={async () => {
+                                  setCrossBusy(true);
+                                  setCrossMsg("");
+                                  try {
+                                    const st = await crossControlStart(Number(crossPortInput()) || 9753);
+                                    setCrossStatus(st);
+                                    void pushCrossSnapshot();
+                                  } catch (e) {
+                                    setCrossMsg(String(e));
+                                  } finally {
+                                    setCrossBusy(false);
+                                  }
+                                }}
+                              >
+                                {crossBusy() ? "Starting..." : "Start Cross Control Server"}
+                              </button>
+                            }
+                          >
+                            <button
+                              type="button"
+                              class="pill-btn"
+                              disabled={crossBusy()}
+                              onClick={async () => {
+                                setCrossBusy(true);
+                                try {
+                                  const st = await crossControlStop();
+                                  setCrossStatus(st);
+                                } finally {
+                                  setCrossBusy(false);
+                                }
+                              }}
+                            >
+                              Stop Server
+                            </button>
+                          </Show>
+                        </div>
+                        <Show when={crossMsg() || crossStatus()?.lastError}>
+                          <p class="secondary" style={{ color: "#fca5a5", "margin-top": "8px" }}>
+                            {crossMsg() || crossStatus()?.lastError}
+                          </p>
+                        </Show>
+                        <Show when={crossStatus()?.running && (crossStatus()?.urls?.length ?? 0) > 0}>
+                          <div style={{ "margin-top": "12px", display: "flex", "flex-direction": "column", gap: "6px" }}>
+                            <div class="secondary" style={{ "font-size": "12px" }}>
+                              Open this URL on your phone (same Wi-Fi):
+                            </div>
+                            <For each={crossStatus()!.urls}>
+                              {(u) => (
+                                <div style={{ display: "flex", "align-items": "center", gap: "8px" }}>
+                                  <code style={{ padding: "6px 10px", background: "rgba(255,255,255,0.06)", "border-radius": "8px", "font-size": "12.5px" }}>
+                                    {u}
+                                  </code>
+                                  <button
+                                    type="button"
+                                    class="pill-btn"
+                                    onClick={() => {
+                                      void navigator.clipboard?.writeText(u);
+                                      setCrossMsg(`Copied ${u}`);
+                                    }}
+                                  >
+                                    Copy
+                                  </button>
+                                </div>
+                              )}
+                            </For>
+                          </div>
+                        </Show>
                       </div>
                     </Show>
 
@@ -7298,6 +7814,16 @@ export function App() {
                     <QueueIcon size={14} /> Up Next
                   </button>
                 </div>
+                <Show when={sidePanelTab() === "lyrics"}>
+                  <button
+                    type="button"
+                    classList={{ "lyrics-mini-chip": true, active: osdLyricsOpen() }}
+                    onClick={() => void toggleOsdLyrics()}
+                    title="Toggle Always-on-Top Floating Desktop Lyrics"
+                  >
+                    Float OSD
+                  </button>
+                </Show>
               </div>
 
               <div class="sidepanel-body">
@@ -7490,6 +8016,19 @@ export function App() {
               >
                 <LyricsIcon size={15} />
               </button>
+              <Show when={sleepTimerMode() !== "off"}>
+                <button
+                  type="button"
+                  class="lyrics-mini-chip active"
+                  onClick={() => {
+                    navigate("settings");
+                    setSettingsSection("Playback");
+                  }}
+                  title="Sleep Timer Active — click to manage"
+                >
+                  {sleepRemainingLabel() || "Sleep"}
+                </button>
+              </Show>
               <button
                 type="button"
                 classList={{

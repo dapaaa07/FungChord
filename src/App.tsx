@@ -1844,13 +1844,30 @@ export function App() {
               finalTrack.title,
               finalTrack.artist
             )
-          : await audioPlayUrl(
-              resolved.proxiedAudioUrl!,
-              finalTrack.title,
-              finalTrack.artist,
-              bestAudio?.loudnessDb ?? null,
-              Number.isFinite(durationHint) ? durationHint : null
-            );
+          : await (async () => {
+              const urls = [
+                resolved.proxiedAudioUrl!,
+                ...(resolved.proxiedAudioFallbackUrls ?? []),
+              ];
+              let st = await audioPlayUrl(
+                urls[0],
+                finalTrack.title,
+                finalTrack.artist,
+                bestAudio?.loudnessDb ?? null,
+                Number.isFinite(durationHint) ? durationHint : null
+              );
+              for (const fallbackUrl of urls.slice(1)) {
+                if (!st.lastError) break;
+                st = await audioPlayUrl(
+                  fallbackUrl,
+                  finalTrack.title,
+                  finalTrack.artist,
+                  bestAudio?.loudnessDb ?? null,
+                  Number.isFinite(durationHint) ? durationHint : null
+                );
+              }
+              return st;
+            })();
         manualStopLock = false;
         setAudioState(state);
         if (cf > 0 && !state.lastError) {

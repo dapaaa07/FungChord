@@ -192,27 +192,37 @@ async fn handle_stream(
     }
 
     // If the browser didn't send a Range header, answer with 200 OK + full Content-Length.
-    let response_status = if client_range_str.is_none() {
-        StatusCode::OK
+    // Only claim 206 when upstream actually honored the range; a 200
+    // upstream body labelled 206 without Content-Range makes Android
+    // WebView reject the source with NotSupportedError.
+    let response_status = if client_range_str.is_some()
+        && upstream_status == StatusCode::PARTIAL_CONTENT
+    {
+        StatusCode::PARTIAL_CONTENT
     } else {
-        StatusCode::from_u16(upstream_status.as_u16()).unwrap_or(StatusCode::PARTIAL_CONTENT)
+        StatusCode::OK
     };
 
     let mut builder = Response::builder()
         .status(response_status)
         .header(header::ACCEPT_RANGES, "bytes");
 
-    let content_type = resp
-        .headers()
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .map(|s| s.to_string())
-        .or_else(|| spec.content_type.clone());
+    // Prefer the known format mime (audio/mp4 for AAC) over whatever
+    // googlevideo returns; generic/incorrect types break WebView sniffing.
+    let content_type = spec
+        .content_type
+        .clone()
+        .or_else(|| {
+            resp.headers()
+                .get(header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .map(|s| s.to_string())
+        });
     if let Some(ct) = content_type {
         builder = builder.header(header::CONTENT_TYPE, ct);
     }
 
-    if client_range_str.is_none() {
+    if response_status == StatusCode::OK {
         let total_len = resp
             .headers()
             .get(header::CONTENT_RANGE)

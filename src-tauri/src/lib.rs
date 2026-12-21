@@ -389,6 +389,7 @@ struct YtResolvedPlayback {
     player: PlayerResolveResult,
     po_token: Option<PoTokenPair>,
     proxied_audio_url: Option<String>,
+    proxied_audio_fallback_urls: Vec<String>,
     proxied_video_url: Option<String>,
     resolved_source: Option<SourceResolutionMeta>,
     cached_file_path: Option<String>,
@@ -2512,6 +2513,7 @@ async fn yt_resolve_and_proxy(
                     },
                     po_token: None,
                     proxied_audio_url: None,
+                    proxied_audio_fallback_urls: Vec::new(),
                     proxied_video_url: None,
                     resolved_source: Some(SourceResolutionMeta {
                         source_kind: "cache".to_string(),
@@ -2579,6 +2581,7 @@ async fn yt_resolve_and_proxy(
                         },
                         po_token: None,
                         proxied_audio_url: Some(proxied),
+                    proxied_audio_fallback_urls: Vec::new(),
                         proxied_video_url: None,
                         resolved_source: Some(SourceResolutionMeta {
                             source_kind: ext.source_kind,
@@ -2642,6 +2645,7 @@ async fn yt_resolve_and_proxy(
                     },
                     po_token: None,
                     proxied_audio_url: Some(proxied),
+                    proxied_audio_fallback_urls: Vec::new(),
                     proxied_video_url: None,
                     resolved_source: Some(SourceResolutionMeta {
                         source_kind: ext.source_kind,
@@ -2762,34 +2766,36 @@ async fn yt_resolve_and_proxy(
         None
     };
 
-    let best_audio = if quality_tier == AudioQuality::Low || potato {
-        player
-            .audio_formats
-            .iter()
-            .filter(|f| f.direct_url.is_some() && f.mime_type.contains("audio/mp4"))
-            .min_by_key(|f| f.bitrate.unwrap_or(u64::MAX))
-            .or_else(|| {
-                player
-                    .audio_formats
-                    .iter()
-                    .filter(|f| f.direct_url.is_some())
-                    .min_by_key(|f| f.bitrate.unwrap_or(u64::MAX))
-            })
-    } else {
-        player
-            .audio_formats
-            .iter()
-            .filter(|f| f.direct_url.is_some() && f.mime_type.contains("audio/mp4"))
-            .max_by_key(|f| f.bitrate.unwrap_or(0))
-            .or_else(|| {
-                player
-                    .audio_formats
-                    .iter()
-                    .filter(|f| f.direct_url.is_some())
-                    .max_by_key(|f| f.bitrate.unwrap_or(0))
-            })
-    };
-
+    // Android WebView media element: prefer AAC/mp4 itag 140 (128 kbps).
+    // itag 141 (256 kbps AAC) is frequently listed but its googlevideo URL
+    // returns 403 for non-Premium/OAuth-TV sessions, which surfaces in the
+    // WebView as NotSupportedError "Failed to load because no supported
+    // source was found". Opus/webm ranks last for the same reason.
+    let mut ranked_audio: Vec<_> = player
+        .audio_formats
+        .iter()
+        .filter(|f| f.direct_url.is_some())
+        .collect();
+    ranked_audio.sort_by_key(|f| {
+        let mp4 = f.mime_type.contains("audio/mp4");
+        let br = f.bitrate.unwrap_or(0);
+        if is_mobile {
+            match f.itag {
+                140 => (0u8, 0u64),
+                139 => (1, 0),
+                _ if mp4 && br <= 160_000 => (2, u64::MAX - br),
+                _ if mp4 => (3, br),
+                _ => (4, u64::MAX - br),
+            }
+        } else if quality_tier == AudioQuality::Low || potato {
+            if mp4 { (0, br) } else { (1, br) }
+        } else if mp4 {
+            (0, u64::MAX - br)
+        } else {
+            (1, u64::MAX - br)
+        }
+    });
+    let best_audio = ranked_audio.first().copied();
     let yt_kbps = best_audio.and_then(|f| f.bitrate).map(|b| (b / 1000) as u32);
     let yt_codec = best_audio
         .map(|f| {
@@ -2822,6 +2828,31 @@ async fn yt_resolve_and_proxy(
         }
         None => None,
     };
+
+    let mut proxied_audio_fallback_urls = Vec::new();
+    if is_mobile {
+        for f in ranked_audio.iter().skip(1).take(3) {
+            if let Some(raw) = f.direct_url.as_ref() {
+                let content_type = Some(
+                    f.mime_type
+                        .split(';')
+                        .next()
+                        .unwrap_or("audio/mp4")
+                        .to_string(),
+                );
+                proxied_audio_fallback_urls.push(
+                    state
+                        .stream_proxy
+                        .register(ProxyStreamSpec {
+                            url: append_pot_param(raw, pot_query),
+                            headers: player.media_headers.clone(),
+                            content_type,
+                        })
+                        .await,
+                );
+            }
+        }
+    }
 
     let best_video = player
         .video_formats
@@ -2877,6 +2908,7 @@ async fn yt_resolve_and_proxy(
         player,
         po_token,
         proxied_audio_url,
+        proxied_audio_fallback_urls,
         proxied_video_url,
         resolved_source: Some(SourceResolutionMeta {
             source_kind: "youtube".to_string(),

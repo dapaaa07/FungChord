@@ -49,7 +49,10 @@ class MobileAudioEngine {
     el.addEventListener("error", () => {
       this.isBuffering = false;
       this.started = false;
-      this.lastError = el.error?.message || "Android audio playback error";
+      const code = el.error?.code;
+      this.lastError =
+        (el.error?.message || "Android audio playback error") +
+        (code ? ` (media error code ${code}, src ${el.currentSrc || el.src})` : "");
     });
 
     this.audio = el;
@@ -137,7 +140,7 @@ class MobileAudioEngine {
       this.isBuffering = false;
     } catch (e) {
       this.isBuffering = false;
-      this.lastError = String(e);
+      this.lastError = `${String(e)} (src ${url})`;
     }
     this.syncMediaSessionPlaybackState();
     return this.getState();

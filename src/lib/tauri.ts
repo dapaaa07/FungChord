@@ -252,6 +252,7 @@ export interface YtResolvedPlayback {
   player: PlayerResolveResult;
   poToken: PoTokenPair | null;
   proxiedAudioUrl: string | null;
+  proxiedAudioFallbackUrls?: string[];
   proxiedVideoUrl: string | null;
   resolvedSource?: SourceResolutionMeta | null;
   cachedFilePath?: string | null;

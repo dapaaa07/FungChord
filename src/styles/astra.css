@@ -3148,9 +3148,10 @@ input[type="search"] {
 .dock-error-banner {
   font-size: 11px;
   color: var(--destructive);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-height: 44px;
+  overflow-y: auto;
 }
 
 .dock-center {

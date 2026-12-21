@@ -2212,9 +2212,10 @@ export function App() {
     await ytDeviceCancel().catch(() => {});
   };
 
-  // Android cannot open a second sign-in WebView, so it uses the OAuth
-  // device flow: show a code, user approves at youtube.com/activate,
-  // and we poll until Google hands back a token.
+  // OAuth device flow is the primary sign-in on every platform: show a
+  // code, user approves at youtube.com/activate, and we poll until Google
+  // hands back a token. No cookie/SAPISID is required; pasting a cookie in
+  // Settings stays an optional fallback only.
   const startDeviceSignin = async () => {
     const code = await ytDeviceStart();
     setYtDeviceCode(code);
@@ -2257,12 +2258,7 @@ export function App() {
   const startSignin = async () => {
     setStatusError("");
     try {
-      if (isAndroidRuntime()) {
-        await startDeviceSignin();
-      } else {
-        await ytOpenSignin();
-        setYtSigninAwaiting(true);
-      }
+      await startDeviceSignin();
     } catch (e) {
       setStatusError(String(e));
     }

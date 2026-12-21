@@ -382,14 +382,64 @@ impl InnerTubeClient {
 
     fn build_web_remix_context(visitor_data: Option<&str>) -> Value {
         let profile = PlayerClientProfile::WebRemix;
-        json!({
-            "client": {
-                "clientName": profile.client_name(),
-                "clientVersion": profile.client_version(),
-                "hl": "en",
-                "gl": "US",
-                "visitorData": visitor_data
+        let mut client = json!({
+            "clientName": profile.client_name(),
+            "clientVersion": profile.client_version(),
+            "hl": "en",
+            "gl": "US"
+        });
+        if let Some(vd) = visitor_data {
+            client["visitorData"] = Value::String(vd.to_string());
+        }
+        json!({ "client": client })
+    }
+
+    /// POSTs to a music.youtube.com InnerTube endpoint. OAuth bearer tokens
+    /// from the TV device flow are sometimes rejected by WEB_REMIX with
+    /// HTTP 400 "Request contains an invalid argument" (also seen by
+    /// ytmusicapi); when that happens retry once as guest so search, browse
+    /// and playback keep working instead of erroring the whole app.
+    async fn post_music(
+        &self,
+        endpoint: &str,
+        payload: &Value,
+        visitor_data: Option<&str>,
+        cookie: Option<&str>,
+    ) -> Result<Value, InnerTubeError> {
+        let url = format!("{MUSIC_BASE}/{endpoint}?prettyPrint=false&alt=json");
+        let send = |auth: Option<&str>| {
+            let headers = Self::build_web_remix_headers(visitor_data, auth);
+            self.http.post(&url).headers(headers).json(payload).send()
+        };
+        let resp = send(cookie).await?;
+        let status = resp.status();
+        let text = resp.text().await?;
+        if status.is_success() {
+            return Ok(serde_json::from_str(&text)?);
+        }
+        let is_bearer = cookie
+            .map(|c| c.trim_start().starts_with(BEARER_PREFIX))
+            .unwrap_or(false);
+        if is_bearer && matches!(status.as_u16(), 400 | 401 | 403) {
+            warn!(
+                "InnerTube {endpoint} rejected OAuth bearer token (HTTP {}), retrying as guest: {}",
+                status.as_u16(),
+                text.chars().take(300).collect::<String>()
+            );
+            let resp = send(None).await?;
+            let status = resp.status();
+            let text = resp.text().await?;
+            if status.is_success() {
+                return Ok(serde_json::from_str(&text)?);
             }
+            return Err(InnerTubeError::Status {
+                status: status.as_u16(),
+                body: text,
+            });
+        }
+        Err(InnerTubeError::Status {
+            status: status.as_u16(),
+            body: text,
         })
     }
 
@@ -445,26 +495,9 @@ impl InnerTubeClient {
         if let Some(params) = filter.yt_music_params() {
             payload["params"] = Value::String(params.to_string());
         }
-        let headers = Self::build_web_remix_headers(visitor_data, cookie);
-
-        let resp = self
-            .http
-            .post(format!("{MUSIC_BASE}/search?prettyPrint=false"))
-            .headers(headers)
-            .json(&payload)
-            .send()
+        let val = self
+            .post_music("search", &payload, visitor_data, cookie)
             .await?;
-
-        let status = resp.status();
-        let text = resp.text().await?;
-        if !status.is_success() {
-            return Err(InnerTubeError::Status {
-                status: status.as_u16(),
-                body: text,
-            });
-        }
-
-        let val: Value = serde_json::from_str(&text)?;
         let mut tracks = Vec::new();
         collect_music_items(&val, filter, &mut tracks);
 
@@ -551,26 +584,9 @@ impl InnerTubeClient {
             "context": Self::build_web_remix_context(visitor_data),
             "input": input
         });
-        let headers = Self::build_web_remix_headers(visitor_data, cookie);
-
-        let resp = self
-            .http
-            .post(format!("{MUSIC_BASE}/music/get_search_suggestions?prettyPrint=false"))
-            .headers(headers)
-            .json(&payload)
-            .send()
+        let val = self
+            .post_music("music/get_search_suggestions", &payload, visitor_data, cookie)
             .await?;
-
-        let status = resp.status();
-        let text = resp.text().await?;
-        if !status.is_success() {
-            return Err(InnerTubeError::Status {
-                status: status.as_u16(),
-                body: text,
-            });
-        }
-
-        let val: Value = serde_json::from_str(&text)?;
         let mut res = SearchSuggestionsResult::default();
         collect_search_suggestions(&val, &mut res);
         res.queries.truncate(7);
@@ -589,26 +605,9 @@ impl InnerTubeClient {
             "context": Self::build_web_remix_context(visitor_data),
             "browseId": browse_id
         });
-        let headers = Self::build_web_remix_headers(visitor_data, cookie);
-
-        let resp = self
-            .http
-            .post(format!("{MUSIC_BASE}/browse?prettyPrint=false"))
-            .headers(headers)
-            .json(&payload)
-            .send()
+        let val = self
+            .post_music("browse", &payload, visitor_data, cookie)
             .await?;
-
-        let status = resp.status();
-        let text = resp.text().await?;
-        if !status.is_success() {
-            return Err(InnerTubeError::Status {
-                status: status.as_u16(),
-                body: text,
-            });
-        }
-
-        let val: Value = serde_json::from_str(&text)?;
         let mut shelves = Vec::new();
         collect_shelves(&val, &mut shelves);
         Ok(shelves)
@@ -627,26 +626,9 @@ impl InnerTubeClient {
             "context": Self::build_web_remix_context(visitor_data),
             "browseId": browse_id
         });
-        let headers = Self::build_web_remix_headers(visitor_data, cookie);
-
-        let resp = self
-            .http
-            .post(format!("{MUSIC_BASE}/browse?prettyPrint=false"))
-            .headers(headers)
-            .json(&payload)
-            .send()
+        let val = self
+            .post_music("browse", &payload, visitor_data, cookie)
             .await?;
-
-        let status = resp.status();
-        let text = resp.text().await?;
-        if !status.is_success() {
-            return Err(InnerTubeError::Status {
-                status: status.as_u16(),
-                body: text,
-            });
-        }
-
-        let val: Value = serde_json::from_str(&text)?;
         Ok(parse_artist_page_response(browse_id, &val))
     }
 
@@ -659,21 +641,13 @@ impl InnerTubeClient {
         let payload = json!({
             "context": Self::build_web_remix_context(visitor_data)
         });
-        let headers = Self::build_web_remix_headers(visitor_data, Some(cookie));
-
-        let resp = self
-            .http
-            .post(format!("{MUSIC_BASE}/account/account_menu?prettyPrint=false"))
-            .headers(headers)
-            .json(&payload)
-            .send()
-            .await?;
-
-        if !resp.status().is_success() {
-            return Ok(None);
-        }
-
-        let val: Value = serde_json::from_str(&resp.text().await?)?;
+        let val = match self
+            .post_music("account/account_menu", &payload, visitor_data, Some(cookie))
+            .await
+        {
+            Ok(v) => v,
+            Err(_) => return Ok(None),
+        };
         Ok(parse_account_profile(&val))
     }
 
@@ -691,26 +665,9 @@ impl InnerTubeClient {
             "playlistId": playlist_id,
             "isAudioOnly": true
         });
-        let headers = Self::build_web_remix_headers(visitor_data, cookie);
-
-        let resp = self
-            .http
-            .post(format!("{MUSIC_BASE}/next?prettyPrint=false"))
-            .headers(headers)
-            .json(&payload)
-            .send()
+        let val = self
+            .post_music("next", &payload, visitor_data, cookie)
             .await?;
-
-        let status = resp.status();
-        let text = resp.text().await?;
-        if !status.is_success() {
-            return Err(InnerTubeError::Status {
-                status: status.as_u16(),
-                body: text,
-            });
-        }
-
-        let val: Value = serde_json::from_str(&text)?;
         let mut tracks = Vec::new();
         collect_playlist_panel_items(&val, &mut tracks);
         tracks.truncate(30);
@@ -727,26 +684,9 @@ impl InnerTubeClient {
             "context": Self::build_web_remix_context(visitor_data),
             "browseId": "FEmusic_moods_and_genres"
         });
-        let headers = Self::build_web_remix_headers(visitor_data, cookie);
-
-        let resp = self
-            .http
-            .post(format!("{MUSIC_BASE}/browse?prettyPrint=false"))
-            .headers(headers)
-            .json(&payload)
-            .send()
+        let val = self
+            .post_music("browse", &payload, visitor_data, cookie)
             .await?;
-
-        let status = resp.status();
-        let text = resp.text().await?;
-        if !status.is_success() {
-            return Err(InnerTubeError::Status {
-                status: status.as_u16(),
-                body: text,
-            });
-        }
-
-        let val: Value = serde_json::from_str(&text)?;
         let mut sections = Vec::new();
         collect_mood_genre_sections(&val, &mut sections);
         Ok(sections)
@@ -769,20 +709,10 @@ impl InnerTubeClient {
         if let Some(p) = params {
             payload["params"] = Value::String(p.to_string());
         }
-        let headers = Self::build_web_remix_headers(visitor_data, cookie);
-
-        let resp = self
-            .http
-            .post(format!("{MUSIC_BASE}/browse?prettyPrint=false"))
-            .headers(headers)
-            .json(&payload)
-            .send()
-            .await?;
-
-        let status = resp.status();
-        let text = resp.text().await?;
-        if status.is_success() {
-            let val: Value = serde_json::from_str(&text)?;
+        if let Ok(val) = self
+            .post_music("browse", &payload, visitor_data, cookie)
+            .await
+        {
             let mut shelves = Vec::new();
             collect_shelves(&val, &mut shelves);
             let mut tracks: Vec<SearchTrackResult> = shelves
@@ -1154,7 +1084,16 @@ fn apply_auth_headers(headers: &mut HeaderMap, cookie: Option<&str>, origin: &st
         if let Ok(hv) = HeaderValue::from_str(raw_cookie) {
             headers.insert(reqwest::header::AUTHORIZATION, hv);
         }
-        headers.insert("X-Goog-AuthUser", HeaderValue::from_static("0"));
+        // ytmusicapi OAuth sends X-Goog-Request-Time and no X-Goog-AuthUser;
+        // WEB_REMIX rejects bearer requests missing the request time with
+        // HTTP 400 "Request contains an invalid argument".
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        if let Ok(hv) = HeaderValue::from_str(&ts.to_string()) {
+            headers.insert("X-Goog-Request-Time", hv);
+        }
         return;
     }
     if let Ok(hv) = HeaderValue::from_str(raw_cookie) {

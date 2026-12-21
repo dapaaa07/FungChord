@@ -1140,10 +1140,23 @@ fn extract_signature_timestamp(player_js: &str) -> Option<u64> {
     digits.parse().ok()
 }
 
+/// Auth material travels through the existing `cookie` parameters as either
+/// a raw cookie header (desktop / pasted cookie) or `Bearer <access_token>`
+/// from the OAuth device flow (Android). Bearer auth must not also send a
+/// Cookie header or SAPISIDHASH, Google rejects mixed web auth.
+pub const BEARER_PREFIX: &str = "Bearer ";
+
 fn apply_auth_headers(headers: &mut HeaderMap, cookie: Option<&str>, origin: &str) {
     let Some(raw_cookie) = cookie.map(str::trim).filter(|c| !c.is_empty()) else {
         return;
     };
+    if raw_cookie.starts_with(BEARER_PREFIX) {
+        if let Ok(hv) = HeaderValue::from_str(raw_cookie) {
+            headers.insert(reqwest::header::AUTHORIZATION, hv);
+        }
+        headers.insert("X-Goog-AuthUser", HeaderValue::from_static("0"));
+        return;
+    }
     if let Ok(hv) = HeaderValue::from_str(raw_cookie) {
         headers.insert(reqwest::header::COOKIE, hv);
     }

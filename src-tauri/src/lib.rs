@@ -9,7 +9,8 @@ use bitchord_core::{
     TrackProbeResult, DEFAULT_CROSS_CONTROL_PORT,
 };
 use bitchord_innertube::{
-    client::extract_sapisid, fetch_lyrics_with_providers, fetch_spotify_playlist_tracks,
+    client::extract_sapisid, fetch_lyrics_with_providers, poll_device_token,
+    refresh_access_token, request_device_authorization, fetch_spotify_playlist_tracks,
     fetch_spotify_playlists, lastfm_get_mobile_session, probe_discord_ipc, resolve_from_addon,
     resolve_from_jiosaavn, submit_lastfm, submit_listenbrainz, submit_resonance,
     test_addon_server, test_custom_lyrics_provider, translate_lyric_lines,
@@ -18,7 +19,8 @@ use bitchord_innertube::{
     BotGuardBridge, DiscordPresenceUpdate, DiscordRpcStatus, HomeShelf, InnerTubeClient,
     LastFmSessionResult, LyricsProviderConfig, LyricsProviderTestResult, LyricsResult,
     MoodGenreSection, PlayerClientProfile, PlayerResolveResult, PoTokenPair,
-    ScrobbleValidateResult, SearchFilter, SearchSuggestionsResult, SearchTrackResult,
+    DeviceAuthorization, DevicePollOutcome, ScrobbleValidateResult, SearchFilter,
+    SearchSuggestionsResult, SearchTrackResult, YtOAuthToken,
     SourceResolutionMeta, SpotifyPlaylist, SpotifyTrack,
 };
 use serde::{Deserialize, Serialize};
@@ -53,6 +55,8 @@ struct AppState {
     botguard: Arc<BotGuardBridge>,
     visitor_data: Arc<RwLock<Option<String>>>,
     youtube_cookie: Arc<RwLock<Option<String>>>,
+    youtube_oauth: Arc<RwLock<Option<YtOAuthToken>>>,
+    yt_device_auth: Arc<RwLock<Option<DeviceAuthorization>>>,
     spotify_cookie: Arc<RwLock<Option<String>>>,
     account_profile: Arc<RwLock<Option<AccountProfile>>>,
     botguard_lock: Arc<Mutex<()>>,
@@ -69,6 +73,8 @@ struct AppState {
 #[serde(rename_all = "camelCase")]
 struct PersistedAuthSession {
     youtube_cookie: Option<String>,
+    #[serde(default)]
+    youtube_oauth: Option<YtOAuthToken>,
     account_profile: Option<AccountProfile>,
     spotify_cookie: Option<String>,
     #[serde(default)]
@@ -225,6 +231,7 @@ fn load_persisted_auth_session() -> PersistedAuthSession {
 fn write_persisted_auth_session_sync(session: &PersistedAuthSession) {
     let path = auth_session_file_path();
     if session.youtube_cookie.is_none()
+        && session.youtube_oauth.is_none()
         && session.spotify_cookie.is_none()
         && session.account_profile.is_none()
         && !session.yt_explicit_signout
@@ -253,12 +260,50 @@ fn write_persisted_auth_session_sync(session: &PersistedAuthSession) {
 async fn save_persisted_auth_session(state: &AppState) {
     let snap = PersistedAuthSession {
         youtube_cookie: state.youtube_cookie.read().await.clone(),
+        youtube_oauth: state.youtube_oauth.read().await.clone(),
         account_profile: state.account_profile.read().await.clone(),
         spotify_cookie: state.spotify_cookie.read().await.clone(),
         yt_explicit_signout: state.yt_explicit_signout.load(Ordering::Relaxed),
         sp_explicit_signout: state.sp_explicit_signout.load(Ordering::Relaxed),
     };
     write_persisted_auth_session_sync(&snap);
+}
+
+fn now_unix_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Auth material for InnerTube calls: a `Bearer …` access token when the
+/// OAuth device flow session exists (refreshing it first if expired),
+/// otherwise the cookie header. See `apply_auth_headers` in the innertube
+/// crate for how the two forms are turned into headers.
+async fn current_yt_auth(state: &AppState) -> Option<String> {
+    let token = state.youtube_oauth.read().await.clone();
+    if let Some(token) = token {
+        if token.is_expired(now_unix_secs()) {
+            match refresh_access_token(state.innertube.http_client(), &token).await {
+                Ok(fresh) => {
+                    let access = fresh.access_token.clone();
+                    *state.youtube_oauth.write().await = Some(fresh);
+                    save_persisted_auth_session(state).await;
+                    return Some(format!("Bearer {access}"));
+                }
+                Err(_) => {
+                    // Refresh token revoked/expired: drop the dead session so
+                    // the UI falls back to signed-out instead of failing
+                    // every request with a stale token.
+                    *state.youtube_oauth.write().await = None;
+                    save_persisted_auth_session(state).await;
+                }
+            }
+        } else {
+            return Some(format!("Bearer {}", token.access_token));
+        }
+    }
+    state.youtube_cookie.read().await.clone()
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -862,9 +907,10 @@ async fn scrobble_dispatch(
 #[tauri::command]
 async fn yt_session_status(state: State<'_, AppState>) -> Result<YtSessionStatus, String> {
     let cookie = state.youtube_cookie.read().await;
+    let oauth = state.youtube_oauth.read().await;
     let profile = state.account_profile.read().await;
     Ok(YtSessionStatus {
-        signed_in: cookie.is_some(),
+        signed_in: cookie.is_some() || oauth.is_some(),
         has_sapisid: cookie.as_deref().and_then(extract_sapisid).is_some(),
         account_name: profile.as_ref().map(|p| p.name.clone()),
         avatar_url: profile.as_ref().and_then(|p| p.avatar_url.clone()),
@@ -987,9 +1033,99 @@ async fn yt_complete_signin(
     }
 }
 
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct YtDeviceCodeView {
+    user_code: String,
+    verification_url: String,
+    expires_in_secs: u64,
+    interval_secs: u64,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct YtDevicePollView {
+    /// "pending" while waiting for approval, "signed_in" once authorized.
+    status: String,
+    session: Option<YtSessionStatus>,
+}
+
+/// Starts the OAuth device flow (Android sign-in path). Returns only the
+/// user code and activation URL; the secret device code stays in Rust.
+#[tauri::command]
+async fn yt_device_start(state: State<'_, AppState>) -> Result<YtDeviceCodeView, String> {
+    let auth = request_device_authorization(state.innertube.http_client())
+        .await
+        .map_err(|e| e.to_string())?;
+    let view = YtDeviceCodeView {
+        user_code: auth.user_code.clone(),
+        verification_url: auth.verification_url.clone(),
+        expires_in_secs: auth.expires_in_secs,
+        interval_secs: auth.interval_secs,
+    };
+    *state.yt_device_auth.write().await = Some(auth);
+    Ok(view)
+}
+
+/// One poll for device-flow approval. The frontend calls this every
+/// `interval_secs` until status is "signed_in" or the user cancels.
+#[tauri::command]
+async fn yt_device_poll(state: State<'_, AppState>) -> Result<YtDevicePollView, String> {
+    let device_code = state
+        .yt_device_auth
+        .read()
+        .await
+        .as_ref()
+        .map(|a| a.device_code.clone())
+        .ok_or_else(|| "Tidak ada proses login perangkat yang berjalan.".to_string())?;
+    match poll_device_token(state.innertube.http_client(), &device_code)
+        .await
+        .map_err(|e| e.to_string())?
+    {
+        DevicePollOutcome::Pending | DevicePollOutcome::SlowDown => Ok(YtDevicePollView {
+            status: "pending".to_string(),
+            session: None,
+        }),
+        DevicePollOutcome::Authorized(token) => {
+            let access = token.access_token.clone();
+            *state.youtube_oauth.write().await = Some(token);
+            *state.yt_device_auth.write().await = None;
+            state.yt_explicit_signout.store(false, Ordering::Relaxed);
+            *state.visitor_data.write().await = None;
+            let vd = ensure_visitor_data(&state, false).await.ok();
+            let profile = state
+                .innertube
+                .fetch_account_profile(vd.as_deref(), &format!("Bearer {access}"))
+                .await
+                .ok()
+                .flatten();
+            *state.account_profile.write().await = profile.clone();
+            save_persisted_auth_session(&state).await;
+            Ok(YtDevicePollView {
+                status: "signed_in".to_string(),
+                session: Some(YtSessionStatus {
+                    signed_in: true,
+                    has_sapisid: false,
+                    account_name: profile.as_ref().map(|p| p.name.clone()),
+                    avatar_url: profile.and_then(|p| p.avatar_url),
+                }),
+            })
+        }
+    }
+}
+
+#[tauri::command]
+async fn yt_device_cancel(state: State<'_, AppState>) -> Result<(), String> {
+    *state.yt_device_auth.write().await = None;
+    Ok(())
+}
+
 #[tauri::command]
 async fn yt_signout(state: State<'_, AppState>) -> Result<YtSessionStatus, String> {
     *state.youtube_cookie.write().await = None;
+    *state.youtube_oauth.write().await = None;
+    *state.yt_device_auth.write().await = None;
     *state.visitor_data.write().await = None;
     *state.account_profile.write().await = None;
     state.yt_explicit_signout.store(true, Ordering::Relaxed);
@@ -1009,7 +1145,7 @@ async fn yt_search_songs(
     filter: Option<SearchFilter>,
 ) -> Result<Vec<SearchTrackResult>, String> {
     let vd = ensure_visitor_data(&state, false).await.ok();
-    let cookie = state.youtube_cookie.read().await.clone();
+    let cookie = current_yt_auth(&state).await;
     state
         .innertube
         .search_filtered(
@@ -1028,7 +1164,7 @@ async fn yt_get_search_suggestions(
     input: String,
 ) -> Result<SearchSuggestionsResult, String> {
     let vd = ensure_visitor_data(&state, false).await.ok();
-    let cookie = state.youtube_cookie.read().await.clone();
+    let cookie = current_yt_auth(&state).await;
     state
         .innertube
         .get_search_suggestions(&input, vd.as_deref(), cookie.as_deref())
@@ -1043,7 +1179,7 @@ async fn yt_get_home_shelves(
 ) -> Result<Vec<HomeShelf>, String> {
     let target = browse_id.as_deref().unwrap_or("FEmusic_home");
     let vd = ensure_visitor_data(&state, false).await.ok();
-    let cookie = state.youtube_cookie.read().await.clone();
+    let cookie = current_yt_auth(&state).await;
     state
         .innertube
         .browse_shelves(target, vd.as_deref(), cookie.as_deref())
@@ -1057,7 +1193,7 @@ async fn yt_get_up_next(
     video_id: String,
 ) -> Result<Vec<SearchTrackResult>, String> {
     let vd = ensure_visitor_data(&state, false).await.ok();
-    let cookie = state.youtube_cookie.read().await.clone();
+    let cookie = current_yt_auth(&state).await;
     state
         .innertube
         .fetch_up_next(&video_id, vd.as_deref(), cookie.as_deref())
@@ -1071,7 +1207,7 @@ async fn yt_get_artist_page(
     browse_id: String,
 ) -> Result<ArtistPageResult, String> {
     let vd = ensure_visitor_data(&state, false).await.ok();
-    let cookie = state.youtube_cookie.read().await.clone();
+    let cookie = current_yt_auth(&state).await;
     state
         .innertube
         .fetch_artist_page(&browse_id, vd.as_deref(), cookie.as_deref())
@@ -1092,7 +1228,7 @@ async fn yt_get_moods_and_genres(
     state: State<'_, AppState>,
 ) -> Result<Vec<MoodGenreSection>, String> {
     let vd = ensure_visitor_data(&state, false).await.ok();
-    let cookie = state.youtube_cookie.read().await.clone();
+    let cookie = current_yt_auth(&state).await;
     state
         .innertube
         .fetch_moods_and_genres(vd.as_deref(), cookie.as_deref())
@@ -1108,7 +1244,7 @@ async fn yt_browse_category_tracks(
     fallback_query: Option<String>,
 ) -> Result<Vec<SearchTrackResult>, String> {
     let vd = ensure_visitor_data(&state, false).await.ok();
-    let cookie = state.youtube_cookie.read().await.clone();
+    let cookie = current_yt_auth(&state).await;
     state
         .innertube
         .browse_category_tracks(
@@ -2526,7 +2662,7 @@ async fn yt_resolve_and_proxy(
 
     // 3. YouTube Music universal catalogue & guaranteed fallback
     let visitor_data = ensure_visitor_data(&state, false).await?;
-    let cookie = state.youtube_cookie.read().await.clone();
+    let cookie = current_yt_auth(&state).await;
 
     // Smart Auto selection:
     // - On Desktop when signed in, prefer WEB_REMIX (authenticated + EJS + PoToken).
@@ -2802,6 +2938,8 @@ pub fn run() {
         botguard: Arc::new(botguard),
         visitor_data: Arc::new(RwLock::new(None)),
         youtube_cookie: Arc::new(RwLock::new(persisted_auth.youtube_cookie.clone())),
+        youtube_oauth: Arc::new(RwLock::new(persisted_auth.youtube_oauth.clone())),
+        yt_device_auth: Arc::new(RwLock::new(None)),
         spotify_cookie: Arc::new(RwLock::new(persisted_auth.spotify_cookie.clone())),
         account_profile: Arc::new(RwLock::new(persisted_auth.account_profile.clone())),
         botguard_lock: Arc::new(Mutex::new(())),
@@ -2885,6 +3023,7 @@ pub fn run() {
             {
                 let persisted_now = load_persisted_auth_session();
                 if persisted_now.youtube_cookie.is_some()
+                    || persisted_now.youtube_oauth.is_some()
                     || persisted_now.spotify_cookie.is_some()
                     || persisted_now.account_profile.is_some()
                     || persisted_now.yt_explicit_signout
@@ -2894,6 +3033,14 @@ pub fn run() {
                     rt_handle.spawn(async move {
                         let st = app_handle.state::<AppState>();
                         let mut hydrated = false;
+                        if st.youtube_oauth.read().await.is_none() {
+                            if let Some(oauth) = persisted_now.youtube_oauth {
+                                *st.youtube_oauth.write().await = Some(oauth);
+                                *st.account_profile.write().await =
+                                    persisted_now.account_profile.clone();
+                                hydrated = true;
+                            }
+                        }
                         if st.youtube_cookie.read().await.is_none() {
                             if let Some(yt) = persisted_now.youtube_cookie {
                                 *st.youtube_cookie.write().await = Some(yt);
@@ -3065,6 +3212,9 @@ pub fn run() {
             yt_open_signin,
             yt_set_cookie,
             yt_complete_signin,
+            yt_device_start,
+            yt_device_poll,
+            yt_device_cancel,
             yt_signout,
             yt_search_songs,
             yt_get_search_suggestions,

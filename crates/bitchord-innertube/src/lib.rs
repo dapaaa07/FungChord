@@ -3,6 +3,7 @@ pub mod cipher;
 pub mod client;
 pub mod integrations;
 pub mod lyrics;
+pub mod oauth;
 pub mod sources;
 
 pub use botguard::{
@@ -30,4 +31,9 @@ pub use lyrics::{
 pub use sources::{
     resolve_from_addon, resolve_from_jiosaavn, test_addon_server, AddonQualityOption,
     AddonSourceConfig, AddonTestResult, AudioQuality, ResolvedExternalStream, SourceResolutionMeta,
+};
+
+pub use oauth::{
+    poll_device_token, refresh_access_token, request_device_authorization, DeviceAuthorization,
+    DevicePollOutcome, OAuthError, YtOAuthToken,
 };

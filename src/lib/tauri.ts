@@ -379,6 +379,22 @@ export const ytSetCookie = (cookie: string) =>
 export const ytCompleteSignin = () => invoke<YtSessionStatus>("yt_complete_signin");
 export const ytSignout = () => invoke<YtSessionStatus>("yt_signout");
 
+export interface YtDeviceCode {
+  userCode: string;
+  verificationUrl: string;
+  expiresInSecs: number;
+  intervalSecs: number;
+}
+
+export interface YtDevicePoll {
+  status: "pending" | "signed_in";
+  session: YtSessionStatus | null;
+}
+
+export const ytDeviceStart = () => invoke<YtDeviceCode>("yt_device_start");
+export const ytDevicePoll = () => invoke<YtDevicePoll>("yt_device_poll");
+export const ytDeviceCancel = () => invoke<void>("yt_device_cancel");
+
 export const ytSearchSongs = (query: string, filter: SearchFilter = "all") =>
   invoke<SearchTrackResult[]>("yt_search_songs", { query, filter });
 

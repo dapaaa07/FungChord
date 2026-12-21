@@ -1,16 +1,15 @@
-# FungChord Desktop & Android v0.1.2
+# FungChord Desktop & Android v0.1.3
 
-Release **v0.1.2** brings full mobile responsive layout fixes, the official **FungChord** yellow-black launcher icon across Windows & Android APK, GNU GPL-3.0 licensing, and an upgraded **About FungChord** page.
+Release **v0.1.3** fixes YouTube sign-in on Android and makes the Android back button navigate inside the app instead of closing it.
 
-## What's New in v0.1.2
-- **Android Mobile Responsive UI (`max-width: 900px`)**:
-  - Fixed grid shell collapsing the desktop sidebar column (`grid-template-columns: minmax(0, 1fr)`), full-width Apple Music mobile mini-player dock (`display: flex`) with tap-to-open Fullscreen Now Playing, mobile scroll margins (`safe-area-inset-*`), responsive 1–2 column Home/Search/Library/Artist/Settings/Fullscreen Now Playing layouts, and mobile Lyrics / Up Next sheet.
-- **Official FungChord App Icon (Windows & Android APK)**:
-  - Replaced placeholder icons across `src-tauri/icons` (`.ico`, `.png`, Windows Store tiles, and Android `mipmap-*` + `#FACC15` adaptive icon background) and synced them directly into the Android Gradle build.
-- **GNU GPL v3.0 License & Upgraded About FungChord**:
-  - Added full [`LICENSE`](https://github.com/dapaaa07/FungChord/blob/main/LICENSE) (`GPL-3.0-only`), BitChord / BitChord Desktop Revived credits, bundle license metadata, and interactive GPL-3.0 notice inside **Settings → About FungChord**.
+## What's New in v0.1.3
+- **Android YouTube Sign-In (OAuth Device Flow)**:
+  - Tauri on Android has a single WebView, so the desktop cookie-capture sign-in window cannot open there and the Sign in button previously failed. Android now uses the YouTube TV OAuth device flow: the app shows a short code, you approve it at youtube.com/activate on any device, and the app polls until Google returns an access token plus refresh token.
+  - The token is stored in the app's private auth session file, refreshed automatically before expiry, and sent to InnerTube as `Authorization: Bearer …`. Desktop sign-in and the paste-cookie option in Settings keep working as before.
+- **Android Back Button Navigation**:
+  - Back now closes the topmost open layer first (context menu, song info, modals, fullscreen player, queue/lyrics panel, open playlist or settings section), then walks back through in-app page history, returns Home from a root page, and only exits the app from Home with nothing open.
 
 ## Downloads
-- **Android ARM64 APK**: `FungChord_0.1.2_android_arm64.apk`
-- **Windows x64 Setup (Recommended)**: `FungChord_0.1.2_x64-setup.exe`
-- **Windows x64 MSI**: `FungChord_0.1.2_x64_en-US.msi`
+- **Android ARM64 APK**: `FungChord_0.1.3_android_arm64.apk`
+- **Windows x64 Setup (Recommended)**: `FungChord_0.1.3_x64-setup.exe`
+- **Windows x64 MSI**: `FungChord_0.1.3_x64_en-US.msi`

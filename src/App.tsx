@@ -172,6 +172,10 @@ import {
   storageGetSongCacheStats,
   ytBrowseCategoryTracks,
   ytCompleteSignin,
+  ytDeviceCancel,
+  ytDevicePoll,
+  ytDeviceStart,
+  type YtDeviceCode,
   ytGetArtistPage,
   ytGetHomeShelves,
   ytGetMoodsAndGenres,
@@ -185,6 +189,7 @@ import {
   ytSignout,
 } from "./lib/tauri";
 import { mobileAudio } from "./lib/mobileAudio";
+import { exit as exitApp, onBackButtonPress } from "@tauri-apps/api/app";
 import "./styles/astra.css";
 
 type NavPage =
@@ -667,6 +672,9 @@ export function App() {
   const [ytAccountName, setYtAccountName] = createSignal<string | null>(null);
   const [ytAccountAvatar, setYtAccountAvatar] = createSignal<string | null>(null);
   const [ytSigninAwaiting, setYtSigninAwaiting] = createSignal(false);
+  const [ytDeviceCode, setYtDeviceCode] = createSignal<YtDeviceCode | null>(null);
+  const [ytDevicePolling, setYtDevicePolling] = createSignal(false);
+  let ytDevicePollTimer: number | undefined;
   const [ytCookieInput, setYtCookieInput] = createSignal("");
   const [ytCookieMsg, setYtCookieMsg] = createSignal("");
   const [clientProfile, setClientProfile] =
@@ -2189,15 +2197,114 @@ export function App() {
     }
   };
 
+  const stopDevicePolling = () => {
+    if (ytDevicePollTimer !== undefined) {
+      window.clearTimeout(ytDevicePollTimer);
+      ytDevicePollTimer = undefined;
+    }
+    setYtDevicePolling(false);
+  };
+
+  const cancelDeviceSignin = async () => {
+    stopDevicePolling();
+    setYtDeviceCode(null);
+    setYtSigninAwaiting(false);
+    await ytDeviceCancel().catch(() => {});
+  };
+
+  // Android cannot open a second sign-in WebView, so it uses the OAuth
+  // device flow: show a code, user approves at youtube.com/activate,
+  // and we poll until Google hands back a token.
+  const startDeviceSignin = async () => {
+    const code = await ytDeviceStart();
+    setYtDeviceCode(code);
+    setYtSigninAwaiting(true);
+    setYtDevicePolling(true);
+    const deadline = Date.now() + code.expiresInSecs * 1000;
+    const poll = async () => {
+      if (Date.now() > deadline) {
+        stopDevicePolling();
+        setYtDeviceCode(null);
+        setYtSigninAwaiting(false);
+        setStatusError("Kode aktivasi kedaluwarsa. Klik Sign in lagi untuk kode baru.");
+        return;
+      }
+      try {
+        const res = await ytDevicePoll();
+        if (res.status === "signed_in" && res.session) {
+          stopDevicePolling();
+          setYtDeviceCode(null);
+          setYtSigninAwaiting(false);
+          setYtSignedIn(res.session.signedIn);
+          setYtAccountName(res.session.accountName ?? null);
+          setYtAccountAvatar(res.session.avatarUrl ?? null);
+          void loadHome();
+          void loadSearchBrowse(res.session.signedIn);
+          return;
+        }
+      } catch (e) {
+        stopDevicePolling();
+        setYtDeviceCode(null);
+        setYtSigninAwaiting(false);
+        setStatusError(String(e));
+        return;
+      }
+      ytDevicePollTimer = window.setTimeout(poll, code.intervalSecs * 1000);
+    };
+    ytDevicePollTimer = window.setTimeout(poll, code.intervalSecs * 1000);
+  };
+
   const startSignin = async () => {
     setStatusError("");
     try {
-      await ytOpenSignin();
-      setYtSigninAwaiting(true);
+      if (isAndroidRuntime()) {
+        await startDeviceSignin();
+      } else {
+        await ytOpenSignin();
+        setYtSigninAwaiting(true);
+      }
     } catch (e) {
       setStatusError(String(e));
     }
   };
+
+  const deviceSigninPanel = () => (
+    <Show when={ytDeviceCode()}>
+      {(code) => (
+        <div class="device-signin-panel" style={{ "margin-top": "12px" }}>
+          <p class="secondary">
+            Buka{" "}
+            <button
+              type="button"
+              class="pill-btn"
+              onClick={() => void openExternalUrl(code().verificationUrl)}
+            >
+              {code().verificationUrl.replace("https://", "")}
+            </button>{" "}
+            lalu masukkan kode ini:
+          </p>
+          <p
+            style={{
+              "font-size": "28px",
+              "font-weight": "700",
+              "letter-spacing": "3px",
+              margin: "8px 0",
+            }}
+          >
+            {code().userCode}
+          </p>
+          <p class="secondary" style={{ "font-size": "12px" }}>
+            {ytDevicePolling()
+              ? "Menunggu persetujuan… halaman ini otomatis lanjut setelah kamu approve."
+              : ""}
+          </p>
+          <button type="button" class="pill-btn" onClick={() => void cancelDeviceSignin()}>
+            Batal
+          </button>
+        </div>
+      )}
+    </Show>
+  );
 
   const finishSignin = async () => {
     try {
@@ -2624,8 +2731,39 @@ export function App() {
       }
     });
 
+    // Android hardware/gesture back: close the topmost UI layer first,
+    // then walk the in-app navigation history, and only exit at the root.
+    // Registering this listener replaces Tauri's default back handling,
+    // so the root case must exit explicitly.
+    const handleAndroidBack = (): boolean => {
+      if (trackContextMenu()) { setTrackContextMenu(null); return true; }
+      if (songInfoTrack()) { setSongInfoTrack(null); return true; }
+      if (quickSearchOpen()) { setQuickSearchOpen(false); return true; }
+      if (shortcutsOpen()) { setShortcutsOpen(false); return true; }
+      if (newPlaylistOpen()) { setNewPlaylistOpen(false); return true; }
+      if (importPlaylistOpen()) { setImportPlaylistOpen(false); return true; }
+      if (addSourceModalOpen()) { setAddSourceModalOpen(false); return true; }
+      if (showGplNotice()) { setShowGplNotice(false); return true; }
+      if (fullscreenOpen()) { setFullscreenOpen(false); return true; }
+      if (sidePanelOpen()) { setSidePanelOpen(false); return true; }
+      if (selectedSpotifyPlaylist()) { setSelectedSpotifyPlaylist(null); return true; }
+      if (selectedPlaylistId()) { setSelectedPlaylistId(null); return true; }
+      if (settingsSection()) { setSettingsSection(null); return true; }
+      if (navIndex() > 0) { goBack(); return true; }
+      if (page() !== "home") { navigate("home"); return true; }
+      return false;
+    };
+    const unlistenBackPromise = isAndroidRuntime()
+      ? onBackButtonPress(() => {
+          if (!handleAndroidBack()) {
+            void exitApp(0);
+          }
+        }).catch(() => null)
+      : Promise.resolve(null);
+
     onCleanup(() => {
       disposed = true;
+      stopDevicePolling();
       if (pollTimeoutId !== undefined) window.clearTimeout(pollTimeoutId);
       if (suggestionTimer !== undefined) window.clearTimeout(suggestionTimer);
       window.removeEventListener("keydown", onKeyDown);
@@ -2634,6 +2772,7 @@ export function App() {
       void unlistenCrossPromise.then((unlisten) => unlisten());
       void unlistenUpdaterPromise.then((unlisten) => unlisten());
       void unlistenAuthPromise.then((unlisten) => unlisten());
+      void unlistenBackPromise.then((listener) => listener?.unregister());
     });
   });
 
@@ -4197,14 +4336,17 @@ export function App() {
                             </button>
                           }
                         >
-                          <button
-                            type="button"
-                            class="library-signin-btn"
-                            onClick={finishSignin}
-                          >
-                            Complete Sign-in
-                          </button>
+                          <Show when={!ytDeviceCode()}>
+                            <button
+                              type="button"
+                              class="library-signin-btn"
+                              onClick={finishSignin}
+                            >
+                              Complete Sign-in
+                            </button>
+                          </Show>
                         </Show>
+                        {deviceSigninPanel()}
                       </div>
                     </Show>
                   </div>
@@ -6117,7 +6259,7 @@ export function App() {
                               Sign In with YouTube
                             </button>
                           </Show>
-                          <Show when={ytSigninAwaiting()}>
+                          <Show when={ytSigninAwaiting() && !ytDeviceCode()}>
                             <button type="button" class="pill-btn primary" onClick={finishSignin}>
                               Complete Sign-In
                             </button>
@@ -6128,12 +6270,13 @@ export function App() {
                             </button>
                           </Show>
                         </div>
+                        {deviceSigninPanel()}
                         <div style={{ "margin-top": "14px", display: "flex", gap: "8px" }}>
                           <input
                             type="password"
                             class="addon-input"
                             style={{ height: "38px" }}
-                            placeholder="Optional: paste music.youtube.com cookie header (useful on Android)"
+                            placeholder="Optional: paste music.youtube.com cookie header (advanced)"
                             value={ytCookieInput()}
                             onInput={(e) => setYtCookieInput(e.currentTarget.value)}
                           />

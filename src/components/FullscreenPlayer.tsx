@@ -407,9 +407,13 @@ export function FullscreenPlayer(props: FullscreenPlayerProps) {
               <div class="mobile-np-scrubber">
                 <input
                   type="range"
+                  class="thin-range"
                   min={0}
                   max={Math.max(1, durationMs())}
                   value={Math.min(props.audioState.positionMs, Math.max(1, durationMs()))}
+                  style={{
+                    "--pct": `${durationMs() > 0 ? Math.min(100, (props.audioState.positionMs / durationMs()) * 100) : 0}%`,
+                  }}
                   onInput={(e) => props.onSeekMs(Number(e.currentTarget.value))}
                 />
                 <div class="fullscreen-time-row">
@@ -447,10 +451,12 @@ export function FullscreenPlayer(props: FullscreenPlayerProps) {
                 <VolumeIcon size={15} />
                 <input
                   type="range"
+                  class="thin-range"
                   min={0}
                   max={1}
                   step={0.02}
                   value={props.volume}
+                  style={{ "--pct": `${Math.round(props.volume * 100)}%` }}
                   onInput={(e) => props.onVolumeChange(Number(e.currentTarget.value))}
                 />
                 <SpeakerIcon size={16} />
@@ -742,14 +748,18 @@ export function FullscreenPlayer(props: FullscreenPlayerProps) {
                 <div class="fullscreen-scrubber">
                   <input
                     type="range"
+                    class="thin-range"
                     min={0}
                     max={Math.max(1, durationMs())}
                     value={Math.min(props.audioState.positionMs, Math.max(1, durationMs()))}
+                    style={{
+                      "--pct": `${durationMs() > 0 ? Math.min(100, (props.audioState.positionMs / durationMs()) * 100) : 0}%`,
+                    }}
                     onInput={(e) => props.onSeekMs(Number(e.currentTarget.value))}
                   />
                   <div class="fullscreen-time-row">
                     <span>{formatMs(props.audioState.positionMs)}</span>
-                    <span>{durationMs() > 0 ? formatMs(durationMs()) : "--:--"}</span>
+                    <span>{durationMs() > 0 ? `-${formatMs(remainingMs())}` : "--:--"}</span>
                   </div>
                 </div>
 
@@ -780,10 +790,12 @@ export function FullscreenPlayer(props: FullscreenPlayerProps) {
                   <VolumeIcon size={16} />
                   <input
                     type="range"
+                    class="thin-range"
                     min={0}
                     max={1}
                     step={0.02}
                     value={props.volume}
+                    style={{ "--pct": `${Math.round(props.volume * 100)}%` }}
                     onInput={(e) => props.onVolumeChange(Number(e.currentTarget.value))}
                   />
                 </div>
@@ -825,14 +837,18 @@ export function FullscreenPlayer(props: FullscreenPlayerProps) {
               <div class="fullscreen-scrubber wide">
                 <input
                   type="range"
+                  class="thin-range"
                   min={0}
                   max={Math.max(1, durationMs())}
                   value={Math.min(props.audioState.positionMs, Math.max(1, durationMs()))}
+                  style={{
+                    "--pct": `${durationMs() > 0 ? Math.min(100, (props.audioState.positionMs / durationMs()) * 100) : 0}%`,
+                  }}
                   onInput={(e) => props.onSeekMs(Number(e.currentTarget.value))}
                 />
                 <div class="fullscreen-time-row">
                   <span>{formatMs(props.audioState.positionMs)}</span>
-                  <span>{durationMs() > 0 ? formatMs(durationMs()) : "--:--"}</span>
+                  <span>{durationMs() > 0 ? `-${formatMs(remainingMs())}` : "--:--"}</span>
                 </div>
               </div>
 

@@ -18,7 +18,7 @@ export function highResArtwork(url?: string | null, size = 544): string | null {
   const normalized = normalizeArtworkUrl(url);
   if (!normalized) return null;
   if (
-    (normalized.includes("lh3.googleusercontent.com") ||
+    (normalized.includes("googleusercontent.com") ||
       normalized.includes("yt3.ggpht.com")) &&
     /=w\d+-h\d+/i.test(normalized)
   ) {

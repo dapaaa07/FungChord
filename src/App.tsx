@@ -1327,6 +1327,7 @@ export function App() {
     setNavHistory([...trimmed, next]);
     setNavIndex(trimmed.length);
     setPage(next);
+    document.querySelector(".main-scroll")?.scrollTo({ top: 0 });
   };
 
   const goBack = () => {
@@ -1334,6 +1335,7 @@ export function App() {
     if (idx <= 0) return;
     setNavIndex(idx - 1);
     setPage(navHistory()[idx - 1]);
+    document.querySelector(".main-scroll")?.scrollTo({ top: 0 });
   };
 
   const goForward = () => {
@@ -3197,17 +3199,41 @@ export function App() {
       <div class="astra-workspace">
         <header class="astra-topbar">
           <div class="mobile-app-header">
-            <FungChordLogoIcon size={44} />
-            <button
-              type="button"
-              class="mobile-avatar-btn"
-              title="Account"
-              onClick={() => { setSettingsSection(null); navigate("settings"); }}
+            <Show
+              when={page() === "artist"}
+              fallback={<div />}
             >
-              <Show when={ytSignedIn() && ytAccountAvatar()} fallback={<span class="mobile-avatar-fallback">F</span>}>
-                <img src={ytAccountAvatar()!} alt="" />
+              <button
+                type="button"
+                class="mobile-circle-chrome"
+                title="Back"
+                onClick={goBack}
+              >
+                <ChevronLeftIcon size={20} />
+              </button>
+            </Show>
+            <div class="mobile-top-right-cluster">
+              <Show when={page() === "library"}>
+                <button
+                  type="button"
+                  class="mobile-circle-chrome"
+                  title="History"
+                  onClick={() => navigate("history")}
+                >
+                  <HistoryIcon size={18} />
+                </button>
               </Show>
-            </button>
+              <button
+                type="button"
+                class="mobile-avatar-btn"
+                title="Account & Settings"
+                onClick={() => { setSettingsSection(null); navigate("settings"); }}
+              >
+                <Show when={ytSignedIn() && ytAccountAvatar()} fallback={<span class="mobile-avatar-fallback">F</span>}>
+                  <img src={ytAccountAvatar()!} alt="" />
+                </Show>
+              </button>
+            </div>
           </div>
           <div class="topbar-left">
             <div class="history-btns">
@@ -3345,8 +3371,35 @@ export function App() {
 
                 return (
                   <div class="home-page">
+                    <div class="mobile-home-brand-row">
+                      <FungChordLogoIcon size={38} />
+                      <button
+                        type="button"
+                        class="replay-year-pill"
+                        onClick={() => navigate("library")}
+                        title="Your Listening Experience"
+                      >
+                        REPLAY&apos;26 ▶
+                      </button>
+                    </div>
+                    <Show when={!ytSignedIn()}>
+                      <div class="home-signin-banner" onClick={startSignin}>
+                        <div class="home-signin-title">Sign in to YouTube Music</div>
+                        <button
+                          type="button"
+                          class="home-signin-google-btn"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            startSignin();
+                          }}
+                        >
+                          <span class="google-g-mark">G</span>
+                          <span>Sign in with Google</span>
+                        </button>
+                      </div>
+                    </Show>
                     <div class="mobile-mood-chips">
-                      <For each={[["Feel good","feel good upbeat hits"],["Energize","energize workout hits"],["Relax","relaxing chill acoustic"],["Commute","commute drive hits"],["Workout","workout gym hits"]] as const}>
+                      <For each={[["Sleep","sleep calm ambient"],["Relax","relaxing chill acoustic"],["Energize","energize workout hits"],["Romance","romantic love songs"],["Sad","sad indie melancholic"],["Feel good","feel good upbeat hits"],["Focus","focus instrumental lofi"],["Commute","commute drive hits"]] as const}>
                         {(chip) => (
                           <button type="button" class="mobile-mood-chip" onClick={() => void openHomeMood(chip[0], chip[1])}>{chip[0]}</button>
                         )}
@@ -3359,17 +3412,25 @@ export function App() {
                       </button>
                     </div>
 
-                    {/* Top Picks for You (4 Tall Editorial Cards) */}
+                    {/* Top Picks for You (3:4 BitChord Editorial Cards with Blurred Extended Art) */}
                     <section class="shelf-section">
                       <div class="shelf-header">
                         <h3>Top Picks for You</h3>
                       </div>
                       <div class="top-picks-grid">
-                        {/* Card 1: Featured / New */}
+                        {/* Card 1: Featured / New Release (1:1 Art dissolving into Blurred Copy) */}
                         <div
                           class="top-pick-card art-pick"
                           onClick={() => void playTrack(featuredPick())}
                         >
+                          <Show when={featuredPick().thumbnailUrl}>
+                            <img
+                              class="top-pick-blur-ext"
+                              src={featuredPick().thumbnailUrl!}
+                              alt=""
+                              referrerPolicy="no-referrer"
+                            />
+                          </Show>
                           <div class="top-pick-art">
                             <TrackArt
                               url={featuredPick().thumbnailUrl}
@@ -3382,7 +3443,7 @@ export function App() {
                           <div class="top-pick-scrim" />
                           <div class="top-pick-content">
                             <span class="top-pick-kicker">
-                              {ytSignedIn() ? "For You" : "Featured Pick"}
+                              {ytSignedIn() ? "For You" : `New from ${featuredPick().artist}`}
                             </span>
                             <div class="top-pick-title">{featuredPick().title}</div>
                             <div class="top-pick-sub">
@@ -3391,29 +3452,29 @@ export function App() {
                           </div>
                         </div>
 
-                        {/* Card 2: Discovery Station */}
-                        <div
-                          class="top-pick-card discovery-pick"
-                          onClick={() => void startStation(`${topArtistName()} indie alternative`)}
-                        >
-                          <BitChordLogoIcon size={20} class="top-pick-wave" />
-                          <div class="top-pick-content">
-                            <span class="top-pick-kicker">Made for You</span>
-                            <div class="top-pick-title">Discovery Station</div>
-                            <div class="top-pick-sub">New tracks tuned to your plays</div>
-                          </div>
-                        </div>
-
-                        {/* Card 3: Personalized Artist/Personal Station */}
+                        {/* Card 2: Personalized Artist/Personal Station */}
                         <div
                           class="top-pick-card personal-pick"
                           onClick={() => void startStation(topArtistName())}
                         >
-                          <BitChordLogoIcon size={20} class="top-pick-wave" />
+                          <FungChordLogoIcon size={20} class="top-pick-wave" />
                           <div class="top-pick-content">
                             <span class="top-pick-kicker">Made for You</span>
                             <div class="top-pick-title">{topArtistName()}&apos;s Station</div>
                             <div class="top-pick-sub">Continuous personalized mix</div>
+                          </div>
+                        </div>
+
+                        {/* Card 3: Discovery Station */}
+                        <div
+                          class="top-pick-card discovery-pick"
+                          onClick={() => void startStation(`${topArtistName()} indie alternative`)}
+                        >
+                          <FungChordLogoIcon size={20} class="top-pick-wave" />
+                          <div class="top-pick-content">
+                            <span class="top-pick-kicker">Made for You</span>
+                            <div class="top-pick-title">Discovery Station</div>
+                            <div class="top-pick-sub">New tracks tuned to your plays</div>
                           </div>
                         </div>
 
@@ -3422,7 +3483,7 @@ export function App() {
                           class="top-pick-card mood-gold-pick"
                           onClick={() => void openHomeMood("Feel Good", "feel good upbeat hits")}
                         >
-                          <BitChordLogoIcon size={20} class="top-pick-wave" />
+                          <FungChordLogoIcon size={20} class="top-pick-wave" />
                           <div class="top-pick-center-art">
                             <MoodSparkleIcon size={118} />
                           </div>
@@ -3818,28 +3879,92 @@ export function App() {
               })()}
             </Show>
 
-            {/* NEW / EXPLORE VIEW */}
+            {/* NEW / EXPLORE VIEW (BitChord Original 2-Col MoodGenreSleeve Cards + New Shelves) */}
             <Show when={page() === "explore"}>
-              <div class="home-hero">
-                <div>
-                  <h2>New</h2>
-                  <p>Discover trending tracks, new releases, and curated shelves.</p>
-                </div>
-                <button type="button" class="pill-btn" onClick={() => void loadExplore()}>
-                  <RefreshIcon size={14} /> {exploreLoading() ? "Loading..." : "Reload"}
-                </button>
-              </div>
-              <Show when={exploreShelves().length > 0} fallback={
-                <div class="astra-card">
-                  <p class="secondary" style={{ margin: 0 }}>
-                    {exploreLoading()
-                      ? "Fetching YouTube Music New & Explore feed..."
-                      : "Click Reload to fetch trending shelves."}
-                  </p>
-                </div>
-              }>
-                <For each={exploreShelves()}>{renderShelfRow}</For>
-              </Show>
+              {(() => {
+                const moodSleeves = [
+                  { title: "Chill", color: "#8BAEFF", query: "chill lofi hits", idx: 0 },
+                  { title: "Commute", color: "#D9A400", query: "commute road trip hits", idx: 1 },
+                  { title: "Energize", color: "#C8B86A", query: "energize pump up pop", idx: 2 },
+                  { title: "Feel good", color: "#7BD98E", query: "feel good sunshine indie", idx: 3 },
+                  { title: "Focus", color: "#8E8E93", query: "focus instrumental study", idx: 4 },
+                  { title: "Gaming", color: "#54575C", query: "gaming soundtrack hits", idx: 5 },
+                  { title: "Party", color: "#9B6BFF", query: "party dance club", idx: 6 },
+                  { title: "Romance", color: "#B80F0A", query: "romantic love songs", idx: 7 },
+                  { title: "Sad", color: "#6C6F75", query: "sad melancholic acoustic", idx: 8 },
+                  { title: "Sleep", color: "#5835B0", query: "sleep peaceful ambient", idx: 9 },
+                ];
+                const poolThumbs = () => {
+                  const list = [
+                    ...exploreShelves().flatMap((s) => s.items),
+                    ...homeShelves().flatMap((s) => s.items),
+                    ...STARTER_PICKS,
+                  ]
+                    .map((i) => i.thumbnailUrl)
+                    .filter((u): u is string => Boolean(u));
+                  return list;
+                };
+                return (
+                  <div class="explore-page-wrap">
+                    <div class="explore-title-bar">
+                      <h2 class="display-page-title">Explore</h2>
+                      <button type="button" class="pill-btn subtle" onClick={() => void loadExplore()}>
+                        <RefreshIcon size={14} /> {exploreLoading() ? "Loading..." : "Refresh"}
+                      </button>
+                    </div>
+
+                    <div class="explore-mood-grid">
+                      <For each={moodSleeves}>
+                        {(m) => {
+                          const thumb = () => {
+                            const thumbs = poolThumbs();
+                            return thumbs.length > 0 ? thumbs[m.idx % thumbs.length] : null;
+                          };
+                          return (
+                            <button
+                              type="button"
+                              class="mood-sleeve-card"
+                              style={{ "--sleeve-color": m.color }}
+                              onClick={async () => {
+                                navigate("search");
+                                setSearchQuery(m.query);
+                                setActiveCategoryTitle(m.title);
+                                setSearchLoading(true);
+                                try {
+                                  setSearchResults(await ytSearchSongs(m.query));
+                                } finally {
+                                  setSearchLoading(false);
+                                }
+                              }}
+                            >
+                              <div class="mood-sleeve-stripe" />
+                              <div class="mood-sleeve-art-pane">
+                                <Show when={thumb()}>
+                                  <img
+                                    src={thumb()!}
+                                    alt=""
+                                    referrerPolicy="no-referrer"
+                                    onError={(e) => (e.currentTarget.style.display = "none")}
+                                  />
+                                </Show>
+                                <div class="mood-sleeve-duotone" />
+                              </div>
+                              <div class="mood-sleeve-shade" />
+                              <span class="mood-sleeve-title">{m.title}</span>
+                            </button>
+                          );
+                        }}
+                      </For>
+                    </div>
+
+                    <Show when={exploreShelves().length > 0}>
+                      <div class="explore-shelves-tail">
+                        <For each={exploreShelves()}>{renderShelfRow}</For>
+                      </div>
+                    </Show>
+                  </div>
+                );
+              })()}
             </Show>
 
             {/* RADIO VIEW */}
@@ -3931,6 +4056,7 @@ export function App() {
 
                 return (
                   <div class="library-page">
+                    <h2 class="display-page-title mobile-library-top-title">Library</h2>
                     {/* Header Row: Library + Pill Tabs + Search + Sort */}
                     <div class="library-header-row">
                       <div class="library-header-left">
@@ -3979,65 +4105,91 @@ export function App() {
                       </div>
                     </div>
 
-                    {/* 4 Listening Stats Bento Cards */}
+                    {/* 4 Listening Stats Bento Cards (BitChord Replay Style) */}
                     <div class="stats-bento-grid">
                       <div class="stat-bento-card tone-teal">
                         <div class="stat-card-top">
-                          <span class="stat-label">Minutes listened</span>
-                          <BitChordLogoIcon size={18} class="stat-brand-mark" />
+                          <span class="stat-label">YOUR LISTENING EXPERIENCE</span>
+                          <FungChordLogoIcon size={18} class="stat-brand-mark" />
                         </div>
                         <div class="stat-value">
-                          {Math.max(0, Math.round(stats().totalSecs / 60))}
+                          {Math.max(0, Math.round(stats().totalSecs / 60)).toLocaleString()}
                         </div>
+                        <div class="stat-metric-cap">MINUTES LISTENED</div>
                         <div class="stat-sub">
-                          {stats().totalPlays} plays · All time
+                          <span class="stat-tag">FUNGCHORD LISTENER</span>
+                          <span>{stats().totalPlays} plays · All time</span>
                         </div>
                       </div>
 
                       <div class="stat-bento-card tone-taupe">
                         <div class="stat-card-top">
-                          <span class="stat-label">Top artist</span>
-                          <BitChordLogoIcon size={18} class="stat-brand-mark" />
+                          <span class="stat-label">YOUR LISTENING EXPERIENCE</span>
+                          <FungChordLogoIcon size={18} class="stat-brand-mark" />
                         </div>
                         <div class="stat-value">
                           {topArtist()?.name ?? "No plays yet"}
                         </div>
+                        <div class="stat-metric-cap">TOP ARTIST</div>
                         <div class="stat-sub">
-                          {topArtist()
-                            ? `${Math.round(topArtist()!.secs / 60)} mins · ${topArtist()!.plays} plays`
-                            : "Start listening to track"}
+                          <span class="stat-tag">FUNGCHORD LISTENER</span>
+                          <span>
+                            {topArtist()
+                              ? `${Math.round(topArtist()!.secs / 60)} mins · ${topArtist()!.plays} plays`
+                              : "Start listening to track"}
+                          </span>
                         </div>
                       </div>
 
                       <div class="stat-bento-card tone-ocean">
                         <div class="stat-card-top">
-                          <span class="stat-label">Top song</span>
-                          <BitChordLogoIcon size={18} class="stat-brand-mark" />
+                          <span class="stat-label">YOUR LISTENING EXPERIENCE</span>
+                          <FungChordLogoIcon size={18} class="stat-brand-mark" />
                         </div>
                         <div class="stat-value">
                           {topSong()?.title ?? "No plays yet"}
                         </div>
+                        <div class="stat-metric-cap">TOP SONG</div>
                         <div class="stat-sub">
-                          {topSong()
-                            ? `${topSong()!.artist} · ${topSong()!.plays} play${topSong()!.plays === 1 ? "" : "s"}`
-                            : "Plays appear here"}
+                          <span class="stat-tag">FUNGCHORD LISTENER</span>
+                          <span>
+                            {topSong()
+                              ? `${topSong()!.artist} · ${topSong()!.plays} play${topSong()!.plays === 1 ? "" : "s"}`
+                              : "Plays appear here"}
+                          </span>
                         </div>
                       </div>
+                    </div>
 
-                      <div class="stat-bento-card tone-slate">
-                        <div class="stat-card-top">
-                          <span class="stat-label">In rotation</span>
-                          <BitChordLogoIcon size={18} class="stat-brand-mark" />
-                        </div>
-                        <div class="stat-value">
-                          {recentOrSecondArtist()?.name ?? currentTrack()?.title ?? "FungChord"}
-                        </div>
-                        <div class="stat-sub">
-                          {recentOrSecondArtist()
-                            ? `${Math.max(1, Math.round(recentOrSecondArtist()!.secs / 60))} mins · ${recentOrSecondArtist()!.plays} plays`
-                            : "FungChord Rust Engine"}
-                        </div>
-                      </div>
+                    {/* BitChord Original Library Device Links List */}
+                    <div class="library-links-list">
+                      <button
+                        type="button"
+                        class="library-link-row"
+                        onClick={() => navigate("downloads")}
+                      >
+                        <DownloadIcon size={20} />
+                        <span>Downloads</span>
+                        <ChevronRightIcon size={18} />
+                      </button>
+                      <button
+                        type="button"
+                        class="library-link-row"
+                        onClick={() => navigate("local")}
+                      >
+                        <LocalShelfIcon size={20} />
+                        <span>Local music</span>
+                        <ChevronRightIcon size={18} />
+                      </button>
+                      <button
+                        type="button"
+                        class="library-link-row"
+                        onClick={() => setImportPlaylistOpen(true)}
+                      >
+                        <SpotifyIcon size={20} />
+                        <span>Spotify</span>
+                        <ChevronRightIcon size={18} />
+                      </button>
                     </div>
 
                     {/* Selected Playlist Detail */}

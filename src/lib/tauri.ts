@@ -165,6 +165,7 @@ export type PlayerClientProfile =
   | "auto"
   | "vision_os"
   | "web_remix"
+  | "android"
   | "android_vr"
   | "ios";
 

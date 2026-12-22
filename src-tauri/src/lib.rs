@@ -2749,20 +2749,20 @@ async fn yt_resolve_and_proxy(
         }
     }
 
-    // Fallback from VISIONOS -> ANDROID_VR (mobile) or WEB_REMIX + EJS + PoToken (desktop) if VISIONOS failed.
+    // Fallback from VISIONOS -> ANDROID (mobile) or WEB_REMIX + EJS + PoToken (desktop) if VISIONOS failed.
     if client_profile == PlayerClientProfile::Auto
         && active_profile == PlayerClientProfile::VisionOs
         && (player.playability_status != "OK"
             || !player.audio_formats.iter().any(|f| f.direct_url.is_some()))
     {
         if is_mobile {
-            active_profile = PlayerClientProfile::AndroidVr;
+            active_profile = PlayerClientProfile::Android;
             let vd_now = ensure_visitor_data(&state, false).await?;
             player = state
                 .innertube
                 .fetch_player(
                     &video_id,
-                    PlayerClientProfile::AndroidVr,
+                    PlayerClientProfile::Android,
                     Some(&vd_now),
                     None,
                     cookie.as_deref(),
@@ -2877,9 +2877,10 @@ async fn yt_resolve_and_proxy(
     probe_log = log;
     if working_idx.is_none() && client_profile == PlayerClientProfile::Auto {
         for profile in [
+            PlayerClientProfile::Android,
+            PlayerClientProfile::WebRemix,
             PlayerClientProfile::Ios,
             PlayerClientProfile::AndroidVr,
-            PlayerClientProfile::WebRemix,
             PlayerClientProfile::VisionOs,
         ] {
             if profile == active_profile {
@@ -2931,7 +2932,8 @@ async fn yt_resolve_and_proxy(
         // surface the upstream statuses so the error UI is diagnosable
         // instead of a bare NotSupportedError.
         fallback_reason = Some(format!(
-            "Upstream stream probe failed: {}",
+            "Upstream stream probe failed (last client {}): {}",
+            active_profile.client_name(),
             probe_log.join(", ")
         ));
     }
@@ -3035,13 +3037,15 @@ async fn yt_resolve_and_proxy(
     };
 
     if let Some(ref p_url) = proxied_audio_url {
-        spawn_song_cache_fill(
-            Arc::clone(&state.innertube),
-            p_url.clone(),
-            player.video_id.clone(),
-            yt_codec.clone(),
-            effective_cache_limit_mb,
-        );
+        if !is_mobile {
+            spawn_song_cache_fill(
+                Arc::clone(&state.innertube),
+                p_url.clone(),
+                player.video_id.clone(),
+                yt_codec.clone(),
+                effective_cache_limit_mb,
+            );
+        }
     }
 
     Ok(YtResolvedPlayback {

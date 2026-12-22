@@ -7198,6 +7198,7 @@ export function App() {
                                 ["auto", "AUTO (Smart)"],
                                 ["vision_os", "VISIONOS"],
                                 ["web_remix", "WEB_REMIX"],
+                                ["android", "ANDROID"],
                                 ["android_vr", "ANDROID_VR"],
                                 ["ios", "IOS"],
                               ] as [PlayerClientProfile, string][]

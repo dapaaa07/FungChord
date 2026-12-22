@@ -34,6 +34,7 @@ pub enum PlayerClientProfile {
     Auto,
     VisionOs,
     WebRemix,
+    Android,
     AndroidVr,
     Ios,
 }
@@ -43,6 +44,7 @@ impl PlayerClientProfile {
         match self {
             Self::Auto | Self::VisionOs => "VISIONOS",
             Self::Ios => "IOS",
+            Self::Android => "ANDROID",
             Self::AndroidVr => "ANDROID_VR",
             Self::WebRemix => "WEB_REMIX",
         }
@@ -52,6 +54,7 @@ impl PlayerClientProfile {
         match self {
             Self::Auto | Self::VisionOs => "1.02",
             Self::Ios => "21.29.1",
+            Self::Android => "20.10.38",
             Self::AndroidVr => "1.65.10",
             Self::WebRemix => "1.20261215.06.00",
         }
@@ -61,6 +64,7 @@ impl PlayerClientProfile {
         match self {
             Self::Auto | Self::VisionOs => "101",
             Self::Ios => "5",
+            Self::Android => "3",
             Self::AndroidVr => "28",
             Self::WebRemix => "67",
         }
@@ -68,8 +72,9 @@ impl PlayerClientProfile {
 
     pub fn user_agent(&self) -> &'static str {
         match self {
-            Self::Auto | Self::VisionOs => "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+            Self::Auto | Self::VisionOs => "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.5 Safari/605.1.15",
             Self::Ios => "com.google.ios.youtube/21.29.1 (iPhone16,2; U; CPU iOS 18_5 like Mac OS X;)",
+            Self::Android => "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip",
             Self::AndroidVr => "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
             Self::WebRemix => WEB_USER_AGENT,
         }
@@ -79,7 +84,7 @@ impl PlayerClientProfile {
         match self {
             Self::Auto | Self::VisionOs => Some(YOUTUBE_ORIGIN),
             Self::WebRemix => Some(MUSIC_ORIGIN),
-            Self::Ios | Self::AndroidVr => None,
+            Self::Ios | Self::Android | Self::AndroidVr => None,
         }
     }
 
@@ -252,32 +257,56 @@ impl InnerTubeClient {
         &self.http
     }
 
-    /// Probes a googlevideo stream URL with a 2-byte Range request using the
-    /// originating client's media headers. Returns the upstream HTTP status
-    /// (0 on network error). Several player clients (VISIONOS/ANDROID_VR
-    /// guest sessions in particular) now return format URLs whose upstream
-    /// fetch is rejected with 403 (PO-token/SABR enforcement); trusting the
-    /// player response blindly surfaces that in Android WebView only as
-    /// NotSupportedError "no supported source was found". Probing at resolve
-    /// time lets the caller fall through to another client whose URLs
-    /// actually stream.
+    /// Probes a googlevideo stream URL with a 2-byte Range request at byte 0
+    /// and — when the file is larger than ~1.06 MiB — a second 2-byte probe at
+    /// byte 1,048,576 (1 MiB) to catch YouTube's SABR preview cutoff (where
+    /// `ANDROID_VR` and bot-gated `ANDROID` streams answer HTTP 206 for the
+    /// first 1 MiB and HTTP 403 past it). Returns the failing HTTP status (or 0
+    /// on network error), or the 2xx status when both checks succeed.
     pub async fn probe_stream_url(
         &self,
         url: &str,
         headers: &HashMap<String, String>,
     ) -> u16 {
-        let mut req = self
-            .http
-            .get(url)
-            .header(reqwest::header::RANGE, "bytes=0-1")
-            .timeout(std::time::Duration::from_secs(8));
-        for (key, value) in headers {
-            req = req.header(key.as_str(), value.as_str());
+        const ONE_MIB: u64 = 1_048_576;
+        let send_range = |range: &'static str| {
+            let mut req = self
+                .http
+                .get(url)
+                .header(reqwest::header::RANGE, range)
+                .timeout(std::time::Duration::from_secs(8));
+            for (key, value) in headers {
+                req = req.header(key.as_str(), value.as_str());
+            }
+            req.send()
+        };
+
+        let first = match send_range("bytes=0-1").await {
+            Ok(resp) => resp,
+            Err(_) => return 0,
+        };
+        let first_status = first.status().as_u16();
+        if !(200..300).contains(&first_status) {
+            return first_status;
         }
-        match req.send().await {
-            Ok(resp) => resp.status().as_u16(),
-            Err(_) => 0,
+        let total_len = first
+            .headers()
+            .get(reqwest::header::CONTENT_RANGE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.rsplit_once('/'))
+            .and_then(|(_, n)| n.trim().parse::<u64>().ok());
+        drop(first);
+
+        if total_len.is_some_and(|n| n > ONE_MIB + 65_536) {
+            let second_status = match send_range("bytes=1048576-1048577").await {
+                Ok(resp) => resp.status().as_u16(),
+                Err(_) => 0,
+            };
+            if !(200..300).contains(&second_status) {
+                return second_status;
+            }
         }
+        first_status
     }
 
     pub async fn fetch_image_data_url(&self, url: &str) -> Result<String, String> {
@@ -812,6 +841,10 @@ impl InnerTubeClient {
             client_obj["deviceModel"] = json!("iPhone16,2");
             client_obj["osName"] = json!("iOS");
             client_obj["osVersion"] = json!("18.5.0.22F76");
+        } else if effective_profile == PlayerClientProfile::Android {
+            client_obj["androidSdkVersion"] = json!(34);
+            client_obj["osName"] = json!("Android");
+            client_obj["osVersion"] = json!("14");
         } else if effective_profile == PlayerClientProfile::AndroidVr {
             client_obj["deviceMake"] = json!("Oculus");
             client_obj["deviceModel"] = json!("Quest 3");
@@ -879,6 +912,7 @@ impl InnerTubeClient {
             PlayerClientProfile::Auto
             | PlayerClientProfile::VisionOs
             | PlayerClientProfile::Ios
+            | PlayerClientProfile::Android
             | PlayerClientProfile::AndroidVr => {
                 format!("{YOUTUBE_ORIGIN}/youtubei/v1/player?prettyPrint=false")
             }

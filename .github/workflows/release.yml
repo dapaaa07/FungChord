@@ -166,7 +166,20 @@ jobs:
           cat src-tauri/gen/android/app/src/main/res/values/ic_launcher_background.xml
           find src-tauri/gen/android/app/src/main/res -maxdepth 2 -name "ic_launcher*" | sort
 
-      - name: Patch AndroidManifest for localhost StreamProxy & audio permissions
+      - name: Verify Android versionCode matches semver
+        run: |
+          node -e '
+            const cfg = require("./src-tauri/tauri.conf.json");
+            const [maj, min, pat] = cfg.version.split(".").map(Number);
+            const expected = maj * 1000000 + min * 1000 + pat;
+            const actual = cfg.bundle?.android?.versionCode;
+            console.log(`version=${cfg.version} expected=${expected} actual=${actual}`);
+            if (actual !== expected) {
+              throw new Error(`bundle.android.versionCode (${actual}) != expected (${expected})`);
+            }
+          '
+
+      - name: Patch AndroidManifest for localhost StreamProxy, audio & in-app APK install
         run: |
           python3 - <<'EOF'
           from pathlib import Path
@@ -177,6 +190,7 @@ jobs:
           perms = [
               '<uses-permission android:name="android.permission.WAKE_LOCK" />',
               '<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />',
+              '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />',
           ]
           for p in perms:
               if p not in txt:
@@ -185,9 +199,21 @@ jobs:
           print(manifest.read_text(encoding="utf-8"))
           EOF
 
-      - name: Build Signed Android ARM64 APK
+      - name: Build Signed Android ARM64 APK (permanent keystore from GitHub Secrets)
         id: build_apk
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          set -e
+          for var in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!var:-}" ]; then
+              echo "::error::Missing required GitHub Secret: $var (see docs/ANDROID_SIGNING.md). Refusing to fall back to ephemeral signing key."
+              exit 1
+            fi
+          done
           set +e
           npx tauri android build --apk --target aarch64 --ci 2>&1 | tee /tmp/android-build.log
           rc=${PIPESTATUS[0]}
@@ -204,12 +230,18 @@ jobs:
           echo "Found APK: $RAW_APK"
           BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.0"
           KEYSTORE="/tmp/fungchord-release.jks"
-          keytool -genkeypair -v -keystore "$KEYSTORE" -storepass fungchord123 -keypass fungchord123 \
-            -alias fungchord -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname "CN=FungChord, OU=Mobile, O=FungChord, L=Jakarta, ST=ID, C=ID"
+          trap 'rm -f "$KEYSTORE" /tmp/aligned.apk' EXIT
+          set +x
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "$KEYSTORE"
           OUT_APK="release-apk/FungChord_${VER}_android_arm64.apk"
           "$BUILD_TOOLS/zipalign" -f -p 4 "$RAW_APK" "/tmp/aligned.apk"
-          "$BUILD_TOOLS/apksigner" sign --ks "$KEYSTORE" --ks-pass pass:fungchord123 --key-pass pass:fungchord123 --out "$OUT_APK" "/tmp/aligned.apk"
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks "$KEYSTORE" \
+            --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
+            --key-pass env:ANDROID_KEY_PASSWORD \
+            --out "$OUT_APK" "/tmp/aligned.apk"
+          "$BUILD_TOOLS/apksigner" verify --print-certs "$OUT_APK"
           ls -lh "$OUT_APK"
           echo "apk_path=$OUT_APK" >> "$GITHUB_OUTPUT"
 

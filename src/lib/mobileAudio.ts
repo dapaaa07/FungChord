@@ -117,6 +117,39 @@ class MobileAudioEngine {
     navigator.mediaSession.playbackState = el.paused ? "paused" : "playing";
   }
 
+  private async diagnoseStreamUrl(url: string): Promise<string> {
+    if (!url || typeof fetch === "undefined") return "";
+    const probeRange = async (range: string, label: string): Promise<string> => {
+      const ac = typeof AbortController !== "undefined" ? new AbortController() : null;
+      const timer = ac ? window.setTimeout(() => ac.abort(), 4500) : null;
+      try {
+        const res = await fetch(url, {
+          headers: { Range: range },
+          signal: ac?.signal,
+        });
+        const up = res.headers.get("x-upstream-status") || "-";
+        const ct = res.headers.get("content-type") || "-";
+        const cr = res.headers.get("content-range") || "-";
+        let extra = "";
+        if (!res.ok) {
+          try {
+            extra = ` "${(await res.text()).trim().slice(0, 80)}"`;
+          } catch {
+            // ignore
+          }
+        }
+        return `${label}=${res.status}/up:${up} ct=${ct} cr=${cr}${extra}`;
+      } catch (e) {
+        return `${label}=fetchErr(${String(e)})`;
+      } finally {
+        if (timer !== null) window.clearTimeout(timer);
+      }
+    };
+    const p0 = await probeRange("bytes=0-1", "p0");
+    const p1m = await probeRange("bytes=1048576-1048577", "p1M");
+    return `[${p0}; ${p1m}]`;
+  }
+
   async playUrl(
     url: string,
     title?: string | null,
@@ -140,7 +173,8 @@ class MobileAudioEngine {
       this.isBuffering = false;
     } catch (e) {
       this.isBuffering = false;
-      this.lastError = `${String(e)} (src ${url})`;
+      const diag = await this.diagnoseStreamUrl(url);
+      this.lastError = `${String(e)} ${diag} (src ${url})`;
     }
     this.syncMediaSessionPlaybackState();
     return this.getState();

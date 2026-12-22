@@ -57,7 +57,10 @@ impl StreamProxy {
 
         let app = Router::new()
             .route("/health", get(|| async { "ok" }))
-            .route("/stream/{id}", get(handle_stream))
+            .route(
+                "/stream/{id}",
+                get(handle_stream).options(handle_stream_options),
+            )
             .with_state(state);
 
         let listener = TcpListener::bind("127.0.0.1:0").await?;
@@ -136,6 +139,49 @@ fn parse_total_from_content_range(val: &str) -> Option<u64> {
     total_s.parse().ok()
 }
 
+fn attach_cors_headers(headers: &mut HeaderMap) {
+    headers.insert(
+        header::ACCESS_CONTROL_ALLOW_ORIGIN,
+        HeaderValue::from_static("*"),
+    );
+    headers.insert(
+        header::ACCESS_CONTROL_ALLOW_METHODS,
+        HeaderValue::from_static("GET, HEAD, OPTIONS"),
+    );
+    headers.insert(
+        header::ACCESS_CONTROL_ALLOW_HEADERS,
+        HeaderValue::from_static("Range, Content-Type"),
+    );
+    headers.insert(
+        header::ACCESS_CONTROL_EXPOSE_HEADERS,
+        HeaderValue::from_static(
+            "Content-Length, Content-Range, Content-Type, Accept-Ranges, X-Upstream-Status",
+        ),
+    );
+}
+
+async fn handle_stream_options() -> Response {
+    let mut resp = StatusCode::NO_CONTENT.into_response();
+    attach_cors_headers(resp.headers_mut());
+    resp
+}
+
+fn bounded_fallback_range(requested: Option<&str>) -> String {
+    const CHUNK_BYTES: u64 = 512 * 1024;
+    if let Some(val) = requested {
+        if let Some(rest) = val.trim().strip_prefix("bytes=") {
+            if let Some((start_s, end_s)) = rest.split(',').next().unwrap_or("").trim().split_once('-') {
+                if end_s.is_empty() {
+                    if let Ok(start) = start_s.parse::<u64>() {
+                        return format!("bytes={start}-{}", start + CHUNK_BYTES - 1);
+                    }
+                }
+            }
+        }
+    }
+    format!("bytes=0-{}", CHUNK_BYTES - 1)
+}
+
 async fn handle_stream(
     Path(id): Path<String>,
     State(state): State<ProxyState>,
@@ -147,7 +193,9 @@ async fn handle_stream(
     };
 
     let Some(spec) = spec else {
-        return (StatusCode::NOT_FOUND, "stream ticket not found").into_response();
+        let mut resp = (StatusCode::NOT_FOUND, "stream ticket not found").into_response();
+        attach_cors_headers(resp.headers_mut());
+        return resp;
     };
 
     let client_range_str = req_headers
@@ -159,24 +207,43 @@ async fn handle_stream(
         .clone()
         .unwrap_or_else(|| "bytes=0-".to_string());
 
-    let mut upstream = state.client.get(&spec.url);
-    for (key, value) in &spec.headers {
-        if let (Ok(name), Ok(val)) = (
-            HeaderName::from_bytes(key.as_bytes()),
-            HeaderValue::from_str(value),
-        ) {
-            upstream = upstream.header(name, val);
+    let send_upstream = |range_val: String| {
+        let mut upstream = state.client.get(&spec.url);
+        for (key, value) in &spec.headers {
+            if let (Ok(name), Ok(val)) = (
+                HeaderName::from_bytes(key.as_bytes()),
+                HeaderValue::from_str(value),
+            ) {
+                upstream = upstream.header(name, val);
+            }
         }
-    }
-    upstream = upstream.header(header::RANGE, upstream_range);
+        upstream.header(header::RANGE, range_val).send()
+    };
 
-    let resp = match upstream.send().await {
+    let is_open_ended = upstream_range.ends_with('-');
+    let mut used_bounded_fallback = false;
+    let mut resp = match send_upstream(upstream_range.clone()).await {
         Ok(r) => r,
         Err(err) => {
             warn!("upstream media fetch failed for {id}: {err}");
-            return (StatusCode::BAD_GATEWAY, "upstream fetch failed").into_response();
+            let mut resp = (StatusCode::BAD_GATEWAY, format!("upstream fetch failed: {err}")).into_response();
+            attach_cors_headers(resp.headers_mut());
+            return resp;
         }
     };
+
+    // Some googlevideo edges reject open-ended `bytes=start-` requests with 403
+    // while accepting bounded chunk ranges (matching BitChord's ChunkedDataSource).
+    if resp.status() == StatusCode::FORBIDDEN && is_open_ended {
+        let fallback_range = bounded_fallback_range(client_range_str.as_deref());
+        debug!("upstream 403 on open-ended {upstream_range}; retrying with {fallback_range}");
+        if let Ok(retried) = send_upstream(fallback_range).await {
+            if retried.status().is_success() {
+                resp = retried;
+                used_bounded_fallback = true;
+            }
+        }
+    }
 
     let upstream_status = resp.status();
     if !upstream_status.is_success() {
@@ -197,6 +264,7 @@ async fn handle_stream(
             HeaderValue::from_str(&upstream_status.as_u16().to_string())
                 .unwrap_or_else(|_| HeaderValue::from_static("0")),
         );
+        attach_cors_headers(resp.headers_mut());
         return resp;
     }
 
@@ -215,7 +283,12 @@ async fn handle_stream(
     let mut builder = Response::builder()
         .status(response_status)
         .header(header::ACCEPT_RANGES, "bytes")
-        .header("x-upstream-status", upstream_status.as_u16().to_string());
+        .header("x-upstream-status", upstream_status.as_u16().to_string())
+        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+        .header(
+            header::ACCESS_CONTROL_EXPOSE_HEADERS,
+            "Content-Length, Content-Range, Content-Type, Accept-Ranges, X-Upstream-Status",
+        );
 
     // Prefer the known format mime (audio/mp4 for AAC) over whatever
     // googlevideo returns; generic/incorrect types break WebView sniffing.
@@ -233,17 +306,23 @@ async fn handle_stream(
     }
 
     if response_status == StatusCode::OK {
-        let total_len = resp
-            .headers()
-            .get(header::CONTENT_RANGE)
-            .and_then(|v| v.to_str().ok())
-            .and_then(parse_total_from_content_range)
-            .or_else(|| {
-                resp.headers()
-                    .get(header::CONTENT_LENGTH)
-                    .and_then(|v| v.to_str().ok())
-                    .and_then(|s| s.parse::<u64>().ok())
-            });
+        let total_len = if used_bounded_fallback {
+            resp.headers()
+                .get(header::CONTENT_LENGTH)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| s.parse::<u64>().ok())
+        } else {
+            resp.headers()
+                .get(header::CONTENT_RANGE)
+                .and_then(|v| v.to_str().ok())
+                .and_then(parse_total_from_content_range)
+                .or_else(|| {
+                    resp.headers()
+                        .get(header::CONTENT_LENGTH)
+                        .and_then(|v| v.to_str().ok())
+                        .and_then(|s| s.parse::<u64>().ok())
+                })
+        };
         if let Some(len) = total_len {
             builder = builder.header(header::CONTENT_LENGTH, len.to_string());
         }
@@ -416,5 +495,92 @@ mod tests {
         let guard = proxy.streams.read().await;
         assert!(!guard.contains_key(id1));
         assert!(guard.contains_key(id3));
+    }
+
+    #[tokio::test]
+    async fn cors_and_bounded_fallback_work_when_open_ended_range_is_403() {
+        let payload: Vec<u8> = (0..(700 * 1024)).map(|i| (i % 251) as u8).collect();
+        let shared = Arc::new(payload.clone());
+        let app = Router::new().route(
+            "/chunked",
+            get({
+                let data = Arc::clone(&shared);
+                move |headers: HeaderMap| {
+                    let data = Arc::clone(&data);
+                    async move {
+                        let range_hdr = headers
+                            .get(header::RANGE)
+                            .and_then(|v| v.to_str().ok())
+                            .unwrap_or("");
+                        let Some(parsed) = parse_range_header(range_hdr) else {
+                            return (StatusCode::FORBIDDEN, "range required").into_response();
+                        };
+                        let Some(end) = parsed.end else {
+                            return (StatusCode::FORBIDDEN, "open-ended range forbidden")
+                                .into_response();
+                        };
+                        let start = parsed.start as usize;
+                        let end = (end as usize).min(data.len() - 1);
+                        let slice = data[start..=end].to_vec();
+                        Response::builder()
+                            .status(StatusCode::PARTIAL_CONTENT)
+                            .header(header::CONTENT_TYPE, "audio/mp4")
+                            .header(header::CONTENT_LENGTH, slice.len().to_string())
+                            .header(
+                                header::CONTENT_RANGE,
+                                format!("bytes {start}-{end}/{}", data.len()),
+                            )
+                            .body(Body::from(slice))
+                            .unwrap()
+                    }
+                }
+            }),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let upstream_addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let proxy = StreamProxy::start().await.unwrap();
+        let ticket_url = proxy
+            .register(ProxyStreamSpec {
+                url: format!("http://{upstream_addr}/chunked"),
+                headers: HashMap::new(),
+                content_type: Some("audio/mp4".to_string()),
+            })
+            .await;
+
+        let client = reqwest::Client::new();
+        let preflight = client
+            .request(axum::http::Method::OPTIONS, &ticket_url)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(preflight.status(), StatusCode::NO_CONTENT);
+        assert_eq!(
+            preflight
+                .headers()
+                .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+                .and_then(|v| v.to_str().ok()),
+            Some("*")
+        );
+
+        let r = client
+            .get(&ticket_url)
+            .header(header::RANGE, "bytes=0-")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(
+            r.headers()
+                .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+                .and_then(|v| v.to_str().ok()),
+            Some("*")
+        );
+        let bytes = r.bytes().await.unwrap();
+        assert_eq!(bytes.len(), 512 * 1024);
+        assert_eq!(bytes.as_ref(), &payload[..(512 * 1024)]);
     }
 }

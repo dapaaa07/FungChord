@@ -7,6 +7,7 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   DownloadIcon,
+  EarbudsIcon,
   InfoCircleIcon,
   LyricsIcon,
   MoreDotsIcon,
@@ -16,16 +17,17 @@ import {
   PlayNextIcon,
   PlaylistAddIcon,
   PrevIcon,
+  QueueAutoIcon,
   QueueIcon,
   RadioIcon,
   ShuffleIcon,
   SlidersIcon,
   SmartphoneIcon,
-  SpeakerIcon,
   StarIcon,
   TrashIcon,
   UserIcon,
   VolumeIcon,
+  VolumeLowIcon,
   ZapBoltIcon,
 } from "./Icons";
 import { LyricsView } from "./LyricsView";
@@ -231,7 +233,7 @@ export function FullscreenPlayer(props: FullscreenPlayerProps) {
                       onClick={() => props.onToggleLike?.()}
                       aria-label="Like"
                     >
-                      <StarIcon size={22} filled={Boolean(props.liked)} />
+                      <StarIcon size={24} filled={Boolean(props.liked)} />
                     </button>
                     <button
                       type="button"
@@ -239,20 +241,10 @@ export function FullscreenPlayer(props: FullscreenPlayerProps) {
                       onClick={() => setMoreMenuOpen(true)}
                       aria-label="More options"
                     >
-                      <MoreDotsIcon size={22} />
+                      <MoreDotsIcon size={24} />
                     </button>
                   </div>
                 </div>
-
-                {/* Single-line live lyric preview — tap opens Fullscreen Lyrics */}
-                <button
-                  type="button"
-                  class="mobile-np-lyric-strip"
-                  onClick={() => setMobileTab("lyrics")}
-                >
-                  <span class="mobile-np-lyric-line">{lyricPreviewText()}</span>
-                  <ChevronRightIcon size={15} />
-                </button>
               </div>
             </Show>
 
@@ -391,19 +383,21 @@ export function FullscreenPlayer(props: FullscreenPlayerProps) {
                   </Show>
                 </div>
               </div>
-
-              <button
-                type="button"
-                class="mobile-np-lyric-strip queue-bottom"
-                onClick={() => setMobileTab("lyrics")}
-              >
-                <span class="mobile-np-lyric-line">{lyricPreviewText()}</span>
-                <ChevronRightIcon size={15} />
-              </button>
             </Show>
 
-            {/* Shared Bottom Player Controls (Scrubber + Transport + Volume + 3-icon Bar) */}
+            {/* Shared Bottom Player Controls (Lyric Strip + Scrubber + Transport + Volume + 3-icon Bar) */}
             <div class="mobile-np-controls">
+              <Show when={mobileTab() === "cover" || mobileTab() === "queue"}>
+                <button
+                  type="button"
+                  class="mobile-np-lyric-strip"
+                  onClick={() => setMobileTab("lyrics")}
+                >
+                  <span class="mobile-np-lyric-line">{lyricPreviewText()}</span>
+                  <ChevronRightIcon size={14} class="mobile-np-lyric-chev" />
+                </button>
+              </Show>
+
               <div class="mobile-np-scrubber">
                 <input
                   type="range"
@@ -425,8 +419,16 @@ export function FullscreenPlayer(props: FullscreenPlayerProps) {
               </div>
 
               <div class="mobile-np-transport">
-                <button type="button" class="transport-btn" onClick={props.onPrev} aria-label="Previous">
-                  <PrevIcon size={30} />
+                <button
+                  type="button"
+                  classList={{
+                    "transport-btn": true,
+                    dimmed: !props.queue || props.queue.length <= 1,
+                  }}
+                  onClick={props.onPrev}
+                  aria-label="Previous"
+                >
+                  <PrevIcon size={42} />
                 </button>
                 <button
                   type="button"
@@ -435,20 +437,20 @@ export function FullscreenPlayer(props: FullscreenPlayerProps) {
                   aria-label="Play / Pause"
                 >
                   {isPlaying() ? (
-                    <PauseIcon size={36} />
+                    <PauseIcon size={72} />
                   ) : isBuffering() ? (
                     <span class="btn-dots">...</span>
                   ) : (
-                    <PlayIcon size={36} />
+                    <PlayIcon size={72} />
                   )}
                 </button>
                 <button type="button" class="transport-btn" onClick={props.onNext} aria-label="Next">
-                  <NextIcon size={30} />
+                  <NextIcon size={42} />
                 </button>
               </div>
 
               <div class="mobile-np-volume">
-                <VolumeIcon size={15} />
+                <VolumeLowIcon size={15} />
                 <input
                   type="range"
                   class="thin-range"
@@ -459,7 +461,7 @@ export function FullscreenPlayer(props: FullscreenPlayerProps) {
                   style={{ "--pct": `${Math.round(props.volume * 100)}%` }}
                   onInput={(e) => props.onVolumeChange(Number(e.currentTarget.value))}
                 />
-                <SpeakerIcon size={16} />
+                <VolumeIcon size={16} />
               </div>
 
               <div class="mobile-np-bottom-bar">
@@ -469,16 +471,20 @@ export function FullscreenPlayer(props: FullscreenPlayerProps) {
                   onClick={() => setMobileTab((t) => (t === "lyrics" ? "cover" : "lyrics"))}
                   aria-label="Lyrics"
                 >
-                  <LyricsIcon size={20} />
+                  <LyricsIcon size={21} />
                 </button>
                 <button
                   type="button"
                   class="mobile-np-device-btn"
                   onClick={() => props.onChangeLayout("video")}
                   title="Audio Output / Switch to Video"
+                  aria-label="Audio Output"
                 >
-                  <SmartphoneIcon size={19} />
-                  <span>{props.audioDeviceLabel || "Speaker"}</span>
+                  {/(tws|buds|head|ear|bt|bluetooth)/i.test(props.audioDeviceLabel || "") ? (
+                    <EarbudsIcon size={25} />
+                  ) : (
+                    <SmartphoneIcon size={20} />
+                  )}
                 </button>
                 <button
                   type="button"
@@ -486,8 +492,15 @@ export function FullscreenPlayer(props: FullscreenPlayerProps) {
                   onClick={() => setMobileTab((t) => (t === "queue" ? "cover" : "queue"))}
                   aria-label="Up Next"
                 >
-                  <QueueIcon size={20} />
+                  {props.autoAdvance !== false ? (
+                    <QueueAutoIcon size={22} />
+                  ) : (
+                    <QueueIcon size={21} />
+                  )}
                 </button>
+              </div>
+              <div class="mobile-np-output-caption">
+                {props.audioDeviceLabel || "Speaker"}
               </div>
             </div>
 

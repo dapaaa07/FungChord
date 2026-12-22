@@ -135,29 +135,26 @@ export const SettingsIcon: Component<IconProps> = (p) => (
 );
 
 export const PlayIcon: Component<IconProps> = (p) => (
-  <svg width={p.size ?? 16} height={p.size ?? 16} viewBox="0 0 24 24" fill="currentColor" class={p.class}>
-    <path d="M6.5 4.8c0-.9 1-1.4 1.7-.9l11.2 7.2c.7.4.7 1.4 0 1.8L8.2 20.1c-.7.5-1.7 0-1.7-.9V4.8Z" />
+  <svg width={p.size ?? 16} height={p.size ?? 16} viewBox="0 0 960 960" fill="currentColor" class={p.class}>
+    <path d="M406.6,242.0 L699.6,433.1 A56,56 0 0 1 699.6,526.9 L406.6,718.0 A56,56 0 0 1 320.0,671.0 L320.0,289.0 A56,56 0 0 1 406.6,242.0 Z" />
   </svg>
 );
 
 export const PauseIcon: Component<IconProps> = (p) => (
-  <svg width={p.size ?? 16} height={p.size ?? 16} viewBox="0 0 24 24" fill="currentColor" class={p.class}>
-    <rect x="6" y="4.5" width="4" height="15" rx="1.4" />
-    <rect x="14" y="4.5" width="4" height="15" rx="1.4" />
+  <svg width={p.size ?? 16} height={p.size ?? 16} viewBox="0 0 960 960" fill="currentColor" class={p.class}>
+    <path d="M325,240 L405,240 A40,40 0 0 1 445,280 L445,680 A40,40 0 0 1 405,720 L325,720 A40,40 0 0 1 285,680 L285,280 A40,40 0 0 1 325,240 Z M555,240 L635,240 A40,40 0 0 1 675,280 L675,680 A40,40 0 0 1 635,720 L555,720 A40,40 0 0 1 515,680 L515,280 A40,40 0 0 1 555,240 Z" />
   </svg>
 );
 
 export const PrevIcon: Component<IconProps> = (p) => (
-  <svg width={p.size ?? 16} height={p.size ?? 16} viewBox="0 0 24 24" fill="currentColor" class={p.class}>
-    <rect x="4" y="5" width="2.4" height="14" rx="1" />
-    <path d="M18.8 5.2c.7-.4 1.5.1 1.5.9v11.8c0 .8-.8 1.3-1.5.9L8.4 12.9a1 1 0 0 1 0-1.8l10.4-5.9Z" />
+  <svg width={p.size ?? 16} height={p.size ?? 16} viewBox="0 0 960 960" fill="currentColor" class={p.class}>
+    <path d="M814.2,207.9 L496.7,434.4 A56,56 0 0 0 496.7,525.6 L814.2,752.1 A56,56 0 0 0 902.7,706.5 L902.7,253.5 A56,56 0 0 0 814.2,207.9 Z M398.3,207.9 L80.7,434.4 A56,56 0 0 0 80.7,525.6 L398.3,752.1 A56,56 0 0 0 486.8,706.5 L486.8,253.5 A56,56 0 0 0 398.3,207.9 Z" />
   </svg>
 );
 
 export const NextIcon: Component<IconProps> = (p) => (
-  <svg width={p.size ?? 16} height={p.size ?? 16} viewBox="0 0 24 24" fill="currentColor" class={p.class}>
-    <rect x="17.6" y="5" width="2.4" height="14" rx="1" />
-    <path d="M5.2 5.2C4.5 4.8 3.7 5.3 3.7 6.1v11.8c0 .8.8 1.3 1.5.9l10.4-5.9a1 1 0 0 0 0-1.8L5.2 5.2Z" />
+  <svg width={p.size ?? 16} height={p.size ?? 16} viewBox="0 0 960 960" fill="currentColor" class={p.class}>
+    <path d="M144.5,207.9 L462.0,434.4 A56,56 0 0 1 462.0,525.6 L144.5,752.1 A56,56 0 0 1 55.9,706.5 L55.9,253.5 A56,56 0 0 1 144.5,207.9 Z M563.7,207.9 L881.3,434.4 A56,56 0 0 1 881.3,525.6 L563.7,752.1 A56,56 0 0 1 475.2,706.5 L475.2,253.5 A56,56 0 0 1 563.7,207.9 Z" />
   </svg>
 );
 
@@ -206,10 +203,17 @@ export const ChevronRightIcon: Component<IconProps> = (p) => (
 );
 
 export const VolumeIcon: Component<IconProps> = (p) => (
-  <svg width={p.size ?? 15} height={p.size ?? 15} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class={p.class}>
+  <svg width={p.size ?? 15} height={p.size ?? 15} viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class={p.class}>
     <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-    <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
-    <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+    <path d="M15.54 8.46a5 5 0 0 1 0 7.07" fill="none" />
+    <path d="M19.07 4.93a10 10 0 0 1 0 14.14" fill="none" />
+  </svg>
+);
+
+export const VolumeLowIcon: Component<IconProps> = (p) => (
+  <svg width={p.size ?? 15} height={p.size ?? 15} viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class={p.class}>
+    <polygon points="12 5 7 9 3 9 3 15 7 15 12 19 12 5" />
+    <path d="M16.2 9.4a3.6 3.6 0 0 1 0 5.2" fill="none" />
   </svg>
 );
 
@@ -495,5 +499,31 @@ export const MoreDotsIcon: Component<IconProps> = (p) => (
     <circle cx="5" cy="12" r="1.8" />
     <circle cx="12" cy="12" r="1.8" />
     <circle cx="19" cy="12" r="1.8" />
+  </svg>
+);
+
+export const EarbudsIcon: Component<IconProps> = (p) => (
+  <svg width={p.size ?? 24} height={p.size ?? 24} viewBox="0 0 42.89 42.89" fill="currentColor" class={p.class}>
+    <g transform="translate(3.22 9.29)">
+      <path d="M12.6367 22.0122C12.6367 22.7154 12.1875 23.0962 11.4453 23.0962L10.459 23.0962C9.7168 23.0962 9.25781 22.7154 9.25781 22.0122L9.25781 14.3491C10.6901 14.2393 11.749 13.9978 12.6367 13.6655ZM26.8359 14.3491L26.8359 22.0122C26.8359 22.7154 26.377 23.0962 25.6348 23.0962L24.6484 23.0962C23.9062 23.0962 23.457 22.7154 23.457 22.0122L23.457 13.6655C24.3448 13.9978 25.4036 14.2393 26.8359 14.3491Z" />
+      <path d="M17.168 6.12355C17.168 8.85793 15.5273 10.8111 13.4082 11.9829C12.5075 12.4801 11.527 12.855 9.98236 13.0443C10.2255 12.4658 10.3613 11.7979 10.3613 11.0454C10.3613 8.54269 8.31913 6.03995 5.50116 5.597C5.73334 5.13479 5.97932 4.7512 6.15234 4.53176C7.68555 2.26613 10.0977 1.18215 12.2656 1.21144C15.0098 1.24074 17.168 3.05715 17.168 6.12355ZM29.9414 4.53176C30.1144 4.7512 30.3604 5.13479 30.5926 5.597C27.7746 6.03996 25.7324 8.54269 25.7324 11.0454C25.7324 11.7979 25.8682 12.4658 26.1114 13.0443C24.5667 12.855 23.5863 12.4801 22.6855 11.9829C20.5664 10.8111 18.9258 8.85793 18.9258 6.12355C18.9258 3.05715 21.084 1.24074 23.8281 1.21144C25.9961 1.18215 28.4082 2.26613 29.9414 4.53176ZM13.8477 4.00441L12.0605 5.50832C11.8164 5.7134 11.7871 6.06496 11.9824 6.29934C12.1875 6.55324 12.5488 6.57277 12.7734 6.37746L14.5898 4.87355C14.834 4.66848 14.8438 4.31691 14.6387 4.08254C14.4531 3.82863 14.0918 3.79934 13.8477 4.00441ZM21.4551 4.08254C21.25 4.31691 21.2598 4.66848 21.5039 4.87355L23.3203 6.37746C23.5449 6.57277 23.9062 6.55324 24.1113 6.29934C24.3066 6.06496 24.2773 5.7134 24.0332 5.50832L22.2461 4.00441C22.002 3.79934 21.6406 3.82863 21.4551 4.08254Z" />
+      <path d="M5.63477 14.5904C7.57812 14.5904 9.19922 13.3794 9.19922 11.0454C9.19922 8.89699 7.20703 6.68996 4.59961 6.68996C2.45117 6.68996 1.16211 8.36965 1.16211 10.1861C1.16211 12.8032 3.38867 14.5904 5.63477 14.5904ZM5.03906 12.7837C4.6875 13.0864 4.0918 12.7739 3.36914 11.895C2.65625 11.0357 2.46094 10.4204 2.80273 10.1177C3.16406 9.81496 3.75 10.1177 4.47266 10.9966C5.17578 11.8853 5.38086 12.4907 5.03906 12.7837ZM30.459 14.5904C32.7051 14.5904 34.9316 12.8032 34.9316 10.1861C34.9316 8.36965 33.6426 6.68996 31.4941 6.68996C28.8867 6.68996 26.8945 8.89699 26.8945 11.0454C26.8945 13.3794 28.5156 14.5904 30.459 14.5904ZM31.0547 12.7837C30.7129 12.4907 30.918 11.8853 31.6211 10.9966C32.3438 10.1177 32.9297 9.81496 33.291 10.1177C33.6328 10.4204 33.4375 11.0357 32.7246 11.895C32.0117 12.7739 31.4062 13.0864 31.0547 12.7837Z" />
+    </g>
+  </svg>
+);
+
+export const QueueAutoIcon: Component<IconProps> = (p) => (
+  <svg width={p.size ?? 20} height={p.size ?? 20} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" class={p.class}>
+    <circle cx="4.5" cy="6.5" r="1.1" fill="currentColor" stroke="none" />
+    <line x1="8.2" y1="6.5" x2="20" y2="6.5" />
+    <circle cx="4.5" cy="11.8" r="1.1" fill="currentColor" stroke="none" />
+    <line x1="8.2" y1="11.8" x2="18.5" y2="11.8" />
+    <circle cx="4.5" cy="17.1" r="1.1" fill="currentColor" stroke="none" />
+    <line x1="8.2" y1="17.1" x2="11.8" y2="17.1" />
+    <path
+      d="M15.4 17.3c0-1 .7-1.6 1.5-1.6.9 0 1.4.8 1.9 1.6.5.8 1 1.6 1.9 1.6.8 0 1.5-.6 1.5-1.6s-.7-1.6-1.5-1.6c-.9 0-1.4.8-1.9 1.6-.5.8-1 1.6-1.9 1.6-.8 0-1.5-.6-1.5-1.6Z"
+      stroke-width="1.5"
+      stroke-linejoin="round"
+    />
   </svg>
 );

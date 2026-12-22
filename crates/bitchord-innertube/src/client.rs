@@ -252,6 +252,34 @@ impl InnerTubeClient {
         &self.http
     }
 
+    /// Probes a googlevideo stream URL with a 2-byte Range request using the
+    /// originating client's media headers. Returns the upstream HTTP status
+    /// (0 on network error). Several player clients (VISIONOS/ANDROID_VR
+    /// guest sessions in particular) now return format URLs whose upstream
+    /// fetch is rejected with 403 (PO-token/SABR enforcement); trusting the
+    /// player response blindly surfaces that in Android WebView only as
+    /// NotSupportedError "no supported source was found". Probing at resolve
+    /// time lets the caller fall through to another client whose URLs
+    /// actually stream.
+    pub async fn probe_stream_url(
+        &self,
+        url: &str,
+        headers: &HashMap<String, String>,
+    ) -> u16 {
+        let mut req = self
+            .http
+            .get(url)
+            .header(reqwest::header::RANGE, "bytes=0-1")
+            .timeout(std::time::Duration::from_secs(8));
+        for (key, value) in headers {
+            req = req.header(key.as_str(), value.as_str());
+        }
+        match req.send().await {
+            Ok(resp) => resp.status().as_u16(),
+            Err(_) => 0,
+        }
+    }
+
     pub async fn fetch_image_data_url(&self, url: &str) -> Result<String, String> {
         if !url.starts_with("https://") {
             return Err("only https artwork urls are supported".to_string());

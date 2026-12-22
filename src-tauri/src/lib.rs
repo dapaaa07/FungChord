@@ -2771,31 +2771,140 @@ async fn yt_resolve_and_proxy(
     // returns 403 for non-Premium/OAuth-TV sessions, which surfaces in the
     // WebView as NotSupportedError "Failed to load because no supported
     // source was found". Opus/webm ranks last for the same reason.
-    let mut ranked_audio: Vec<_> = player
-        .audio_formats
-        .iter()
-        .filter(|f| f.direct_url.is_some())
-        .collect();
-    ranked_audio.sort_by_key(|f| {
-        let mp4 = f.mime_type.contains("audio/mp4");
-        let br = f.bitrate.unwrap_or(0);
-        if is_mobile {
-            match f.itag {
-                140 => (0u8, 0u64),
-                139 => (1, 0),
-                _ if mp4 && br <= 160_000 => (2, u64::MAX - br),
-                _ if mp4 => (3, br),
-                _ => (4, u64::MAX - br),
+    // Rank owned copies so the player result can be swapped when probing
+    // falls through to another InnerTube client (see below).
+    let rank_audio = |formats: &[bitchord_innertube::StreamFormatInfo]| {
+        let mut ranked: Vec<bitchord_innertube::StreamFormatInfo> = formats
+            .iter()
+            .filter(|f| f.direct_url.is_some())
+            .cloned()
+            .collect();
+        ranked.sort_by_key(|f| {
+            let mp4 = f.mime_type.contains("audio/mp4");
+            let br = f.bitrate.unwrap_or(0);
+            if is_mobile {
+                match f.itag {
+                    140 => (0u8, 0u64),
+                    139 => (1, 0),
+                    _ if mp4 && br <= 160_000 => (2, u64::MAX - br),
+                    _ if mp4 => (3, br),
+                    _ => (4, u64::MAX - br),
+                }
+            } else if quality_tier == AudioQuality::Low || potato {
+                if mp4 { (0, br) } else { (1, br) }
+            } else if mp4 {
+                (0, u64::MAX - br)
+            } else {
+                (1, u64::MAX - br)
             }
-        } else if quality_tier == AudioQuality::Low || potato {
-            if mp4 { (0, br) } else { (1, br) }
-        } else if mp4 {
-            (0, u64::MAX - br)
-        } else {
-            (1, u64::MAX - br)
+        });
+        ranked
+    };
+    let mut ranked_audio = rank_audio(&player.audio_formats);
+
+    // Probe upstream before registering proxy tickets. Guest VISIONOS /
+    // ANDROID_VR format URLs are now frequently rejected by googlevideo
+    // with HTTP 403 (PO-token/SABR enforcement) even though the player
+    // response lists them; on Android that only surfaces as
+    // NotSupportedError "no supported source was found", and same-client
+    // format fallbacks all fail identically. Probe the top formats, and if
+    // none stream, fall through to the other player clients in turn.
+    let mut probe_log: Vec<String> = Vec::new();
+    let probe_ranked = |ranked: &[bitchord_innertube::StreamFormatInfo],
+                        headers: &HashMap<String, String>,
+                        client_name: &str,
+                        log: &mut Vec<String>| {
+        let innertube = Arc::clone(&state.innertube);
+        let candidates: Vec<(u64, String)> = ranked
+            .iter()
+            .take(4)
+            .filter_map(|f| f.direct_url.clone().map(|u| (f.itag, u)))
+            .collect();
+        let headers = headers.clone();
+        let client_name = client_name.to_string();
+        let mut log = std::mem::take(log);
+        async move {
+            let mut working: Option<usize> = None;
+            for (idx, (itag, url)) in candidates.iter().enumerate() {
+                let status = innertube.probe_stream_url(url, &headers).await;
+                log.push(format!("{client_name} itag {itag} HTTP {status}"));
+                if (200..300).contains(&status) {
+                    working = Some(idx);
+                    break;
+                }
+            }
+            (working, log)
         }
-    });
-    let best_audio = ranked_audio.first().copied();
+    };
+    let (mut working_idx, log) = probe_ranked(
+        &ranked_audio,
+        &player.media_headers,
+        &player.client_used.clone(),
+        &mut probe_log,
+    )
+    .await;
+    probe_log = log;
+    if working_idx.is_none() && client_profile == PlayerClientProfile::Auto {
+        for profile in [
+            PlayerClientProfile::Ios,
+            PlayerClientProfile::AndroidVr,
+            PlayerClientProfile::WebRemix,
+            PlayerClientProfile::VisionOs,
+        ] {
+            if profile == active_profile {
+                continue;
+            }
+            let vd_now = ensure_visitor_data(&state, false).await?;
+            let Ok(candidate) = state
+                .innertube
+                .fetch_player(&video_id, profile, Some(&vd_now), None, cookie.as_deref())
+                .await
+            else {
+                probe_log.push(format!("{} player request failed", profile.client_name()));
+                continue;
+            };
+            if candidate.playability_status != "OK" {
+                probe_log.push(format!(
+                    "{} playability {}",
+                    profile.client_name(),
+                    candidate.playability_status
+                ));
+                continue;
+            }
+            let candidate_ranked = rank_audio(&candidate.audio_formats);
+            let (idx, log) = probe_ranked(
+                &candidate_ranked,
+                &candidate.media_headers,
+                &candidate.client_used.clone(),
+                &mut probe_log,
+            )
+            .await;
+            probe_log = log;
+            if idx.is_some() {
+                active_profile = profile;
+                player = candidate;
+                ranked_audio = candidate_ranked;
+                working_idx = idx;
+                break;
+            }
+        }
+    }
+    if let Some(idx) = working_idx {
+        if idx > 0 {
+            let working = ranked_audio.remove(idx);
+            ranked_audio.insert(0, working);
+        }
+    } else if !probe_log.is_empty() {
+        // Every probed upstream rejected the stream. Still register the
+        // best ticket (probe can false-negative on transient errors), but
+        // surface the upstream statuses so the error UI is diagnosable
+        // instead of a bare NotSupportedError.
+        fallback_reason = Some(format!(
+            "Upstream stream probe failed: {}",
+            probe_log.join(", ")
+        ));
+    }
+    let best_audio = ranked_audio.first();
     let yt_kbps = best_audio.and_then(|f| f.bitrate).map(|b| (b / 1000) as u32);
     let yt_codec = best_audio
         .map(|f| {

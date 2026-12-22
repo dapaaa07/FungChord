@@ -184,11 +184,20 @@ async fn handle_stream(
             "upstream returned HTTP {} for stream {id}",
             upstream_status.as_u16()
         );
-        return (
+        let mut resp = (
             StatusCode::from_u16(upstream_status.as_u16()).unwrap_or(StatusCode::BAD_GATEWAY),
-            "upstream rejected media request",
+            format!(
+                "upstream rejected media request with HTTP {}",
+                upstream_status.as_u16()
+            ),
         )
             .into_response();
+        resp.headers_mut().insert(
+            "x-upstream-status",
+            HeaderValue::from_str(&upstream_status.as_u16().to_string())
+                .unwrap_or_else(|_| HeaderValue::from_static("0")),
+        );
+        return resp;
     }
 
     // If the browser didn't send a Range header, answer with 200 OK + full Content-Length.
@@ -205,7 +214,8 @@ async fn handle_stream(
 
     let mut builder = Response::builder()
         .status(response_status)
-        .header(header::ACCEPT_RANGES, "bytes");
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header("x-upstream-status", upstream_status.as_u16().to_string());
 
     // Prefer the known format mime (audio/mp4 for AAC) over whatever
     // googlevideo returns; generic/incorrect types break WebView sniffing.

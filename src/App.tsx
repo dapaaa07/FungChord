@@ -1881,7 +1881,8 @@ export function App() {
           }
         }
         if (state.lastError) {
-          setStatusError(state.lastError);
+          const probe = resolved.resolvedSource?.fallbackReason;
+          setStatusError(probe ? `${state.lastError} (${probe})` : state.lastError);
         } else {
           scrobbledTrackKey = null;
           if (options?.seekAfterStartMs && options.seekAfterStartMs > 1500) {
@@ -3171,6 +3172,19 @@ export function App() {
       {/* Main Content Area + Top Bar + Side Panel + Floating Dock */}
       <div class="astra-workspace">
         <header class="astra-topbar">
+          <div class="mobile-app-header">
+            <FungChordLogoIcon size={44} />
+            <button
+              type="button"
+              class="mobile-avatar-btn"
+              title="Account"
+              onClick={() => { setSettingsSection(null); navigate("settings"); }}
+            >
+              <Show when={ytSignedIn() && ytAccountAvatar()} fallback={<span class="mobile-avatar-fallback">F</span>}>
+                <img src={ytAccountAvatar()!} alt="" />
+              </Show>
+            </button>
+          </div>
           <div class="topbar-left">
             <div class="history-btns">
               <button
@@ -3307,6 +3321,13 @@ export function App() {
 
                 return (
                   <div class="home-page">
+                    <div class="mobile-mood-chips">
+                      <For each={[["Feel good","feel good upbeat hits"],["Energize","energize workout hits"],["Relax","relaxing chill acoustic"],["Commute","commute drive hits"],["Workout","workout gym hits"]] as const}>
+                        {(chip) => (
+                          <button type="button" class="mobile-mood-chip" onClick={() => void openHomeMood(chip[0], chip[1])}>{chip[0]}</button>
+                        )}
+                      </For>
+                    </div>
                     <div class="home-hero clean">
                       <h2>Home</h2>
                       <button type="button" class="pill-btn" onClick={() => void loadHome()}>
@@ -8859,51 +8880,20 @@ Full text: https://github.com/dapaaa07/FungChord/blob/main/LICENSE`}</pre>
 
         {/* Mobile Bottom Navigation Bar (shown automatically on phones <= 768px / Android) */}
         <nav class="mobile-bottom-nav" aria-label="Mobile Navigation">
-          <button
-            type="button"
-            classList={{ "mobile-nav-btn": true, active: page() === "home" }}
-            onClick={() => navigate("home")}
-          >
-            <HomeIcon size={20} />
-            <span>Home</span>
+          <button type="button" classList={{ "mobile-nav-btn": true, active: page() === "home" }} onClick={() => navigate("home")}>
+            <HomeIcon size={22} /><span>Home</span>
           </button>
-          <button
-            type="button"
-            classList={{ "mobile-nav-btn": true, active: page() === "explore" }}
-            onClick={() => navigate("explore")}
-          >
-            <NewGridIcon size={20} />
-            <span>New</span>
+          <button type="button" classList={{ "mobile-nav-btn": true, active: page() === "explore" }} onClick={() => navigate("explore")}>
+            <NewGridIcon size={22} /><span>Explore</span>
           </button>
-          <button
-            type="button"
-            classList={{
-              "mobile-nav-btn": true,
-              active: page() === "search" || (page() === "artist" && artistOriginTab() === "search"),
-            }}
-            onClick={() => navigate("search")}
-          >
-            <SearchIcon size={20} />
-            <span>Search</span>
+          <button type="button" classList={{ "mobile-nav-btn": true, active: page() === "radio" }} onClick={() => navigate("radio")}>
+            <RadioIcon size={22} /><span>Radio</span>
           </button>
-          <button
-            type="button"
-            classList={{ "mobile-nav-btn": true, active: page() === "library" }}
-            onClick={() => navigate("library")}
-          >
-            <LibraryStackIcon size={20} />
-            <span>Library</span>
+          <button type="button" classList={{ "mobile-nav-btn": true, active: page() === "library" }} onClick={() => navigate("library")}>
+            <LibraryStackIcon size={22} /><span>Library</span>
           </button>
-          <button
-            type="button"
-            classList={{ "mobile-nav-btn": true, active: page() === "settings" }}
-            onClick={() => {
-              setSettingsSection(null);
-              navigate("settings");
-            }}
-          >
-            <SettingsIcon size={20} />
-            <span>Settings</span>
+          <button type="button" classList={{ "mobile-nav-btn": true, active: page() === "search" || (page() === "artist" && artistOriginTab() === "search") }} onClick={() => navigate("search")}>
+            <SearchIcon size={22} /><span>Search</span>
           </button>
         </nav>
       </div>

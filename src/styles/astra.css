@@ -4777,3 +4777,246 @@ input[type="search"] {
     text-align: center;
   }
 }
+
+/* Mobile reference layout: pure black, mood chips, big horizontal cards,
+   floating mini player, pill bottom nav. Desktop untouched. */
+.mobile-app-header,
+.mobile-mood-chips {
+  display: none;
+}
+
+@media (max-width: 900px) {
+  html,
+  body,
+  #root,
+  .astra-workspace,
+  .astra-shell,
+  .workspace-stage,
+  .main-scroll {
+    background: #000 !important;
+  }
+
+  .astra-topbar {
+    background: #000 !important;
+    border-bottom: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    padding: calc(10px + env(safe-area-inset-top, 0px)) 16px 4px;
+  }
+
+  .topbar-left,
+  .topbar-actions {
+    display: none !important;
+  }
+
+  .mobile-app-header {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    justify-content: space-between;
+    color: #fff;
+  }
+
+  .mobile-avatar-btn {
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    border: none;
+    padding: 0;
+    overflow: hidden;
+    background: #1c1c1e;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .mobile-avatar-btn img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+
+  .mobile-avatar-fallback {
+    color: #fff;
+    font-size: 17px;
+    font-weight: 700;
+    line-height: 44px;
+  }
+
+  .main-scroll,
+  .main-scroll.home-with-glass-panel {
+    padding: calc(76px + env(safe-area-inset-top, 0px)) 16px calc(168px + env(safe-area-inset-bottom, 0px)) !important;
+  }
+
+  .home-hero.clean {
+    display: none !important;
+  }
+
+  .mobile-mood-chips {
+    display: flex;
+    gap: 10px;
+    overflow-x: auto;
+    padding: 6px 0 18px;
+    margin: 0 -16px;
+    padding-left: 16px;
+    padding-right: 16px;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .mobile-mood-chips::-webkit-scrollbar {
+    display: none;
+  }
+
+  .mobile-mood-chip {
+    flex: 0 0 auto;
+    border: none;
+    border-radius: 10px;
+    background: #1c1c1e;
+    color: #fff;
+    font-size: 15px;
+    font-weight: 500;
+    padding: 12px 18px;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .shelf-header h3 {
+    font-size: 22px;
+    font-weight: 700;
+    color: #fff;
+  }
+
+  .top-picks-grid {
+    display: flex !important;
+    gap: 14px;
+    overflow-x: auto;
+    margin: 0 -16px;
+    padding: 2px 16px 8px;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .top-picks-grid::-webkit-scrollbar {
+    display: none;
+  }
+
+  .top-pick-card {
+    flex: 0 0 78vw;
+    max-width: 340px;
+    height: 52vh;
+    max-height: 460px;
+    min-height: 340px;
+    border-radius: 18px;
+    overflow: hidden;
+    position: relative;
+  }
+
+  .songs-matrix-grid {
+    grid-template-columns: 1fr !important;
+    gap: 4px;
+  }
+
+  .matrix-song-row {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 8px 0;
+    background: transparent !important;
+    border: none !important;
+  }
+
+  .matrix-song-row .row-thumb {
+    width: 56px;
+    height: 56px;
+    border-radius: 8px;
+    flex: 0 0 auto;
+  }
+
+  .matrix-song-row .row-title {
+    font-size: 16px;
+    font-weight: 600;
+    color: #fff;
+  }
+
+  .matrix-song-row .row-sub {
+    font-size: 14px;
+    color: #a1a1aa;
+  }
+
+  .floating-dock-anchor {
+    bottom: calc(86px + env(safe-area-inset-bottom, 0px));
+    left: 12px;
+    right: 12px;
+  }
+
+  .floating-player-dock {
+    height: 64px;
+    border-radius: 18px;
+    background: #1c1c1e !important;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+    padding: 8px 14px 8px 10px;
+  }
+
+  .dock-art-btn {
+    width: 48px;
+    height: 48px;
+    border-radius: 10px;
+  }
+
+  .dock-title {
+    font-size: 15px;
+    font-weight: 600;
+    color: #fff;
+  }
+
+  .dock-sub {
+    font-size: 13px;
+    color: #a1a1aa;
+  }
+
+  .dock-controls .dock-icon-btn:first-child,
+  .dock-more-btn {
+    display: none !important;
+  }
+
+  .dock-play-btn {
+    background: transparent !important;
+    color: #fff;
+    width: 44px;
+    height: 44px;
+  }
+
+  .dock-controls .dock-icon-btn {
+    color: #fff;
+    width: 44px;
+    height: 44px;
+  }
+
+  .mobile-bottom-nav {
+    left: 12px;
+    right: 12px;
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    height: 68px;
+    padding: 6px;
+    border-radius: 34px;
+    background: #1c1c1e !important;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+  }
+
+  .mobile-nav-btn {
+    border-radius: 28px;
+    color: #a1a1aa;
+    font-size: 11px;
+    font-weight: 500;
+    height: 100%;
+  }
+
+  .mobile-nav-btn.active {
+    background: #3a3a3c;
+    color: #fff;
+  }
+}

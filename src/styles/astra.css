@@ -5689,7 +5689,7 @@ input[type="search"] {
     max-height: 100vh;
     display: flex;
     flex-direction: column;
-    justify-content: space-between;
+    justify-content: flex-start;
     overflow: hidden;
     color: #ffffff;
   }
@@ -5726,7 +5726,7 @@ input[type="search"] {
   }
 
   .mobile-np-cover-stage {
-    flex: 1 1 auto;
+    flex: 0 0 auto;
     min-height: 0;
     display: flex;
     flex-direction: column;
@@ -5736,7 +5736,7 @@ input[type="search"] {
   .mobile-np-hero-art {
     position: relative;
     width: 100vw;
-    height: min(57dvh, 124vw);
+    height: min(52dvh, 114vw);
     flex-shrink: 0;
     overflow: hidden;
     -webkit-mask-image: linear-gradient(
@@ -6020,10 +6020,10 @@ input[type="search"] {
 
   .mobile-np-controls {
     flex-shrink: 0;
-    padding: 6px 24px calc(10px + env(safe-area-inset-bottom, 10px));
+    padding: 22px 24px calc(32px + env(safe-area-inset-bottom, 14px));
     display: flex;
     flex-direction: column;
-    gap: 15px;
+    gap: 13px;
     position: relative;
     z-index: 4;
   }

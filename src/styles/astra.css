@@ -3607,7 +3607,7 @@ input[type="search"] {
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 50;
+  z-index: 980;
   background: var(--scrim);
   backdrop-filter: blur(10px);
   display: flex;
@@ -3997,7 +3997,7 @@ input[type="search"] {
 /* Liquid Glass Track Context Menu (Apple Music / BitChord Style) */
 .track-ctx-menu {
   position: fixed;
-  z-index: 950;
+  z-index: 985;
   width: 266px;
   border-radius: 16px;
   background:
@@ -5186,7 +5186,588 @@ input[type="search"] {
     height: 24px;
   }
 
-  /* Fullscreen Now Playing (edge-to-edge art blending into blur like BitChord 1.11.1) */
+  /* Fullscreen Now Playing (BitChord 1.11.1 mobile fidelity) */
+  .fullscreen-overlay.mobile-np-shell {
+    position: fixed;
+    inset: 0;
+    padding: 0;
+    z-index: 920 !important;
+    background: #09090b;
+    overflow: hidden;
+  }
+
+  .fullscreen-overlay.mobile-np-shell .mesh-backdrop {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+  }
+
+  .mobile-np-blur-bg {
+    position: absolute;
+    inset: -18%;
+    width: 136%;
+    height: 136%;
+    object-fit: cover;
+    filter: blur(64px) saturate(1.45) brightness(0.46);
+    transform: scale(1.1);
+    opacity: 0.92;
+  }
+
+  .fullscreen-overlay.mobile-np-shell .mesh-scrim {
+    background: linear-gradient(
+      to bottom,
+      rgba(0, 0, 0, 0.08) 0%,
+      rgba(10, 10, 14, 0.32) 48%,
+      rgba(8, 8, 12, 0.62) 100%
+    );
+  }
+
+  .mobile-np-root {
+    position: relative;
+    z-index: 2;
+    width: 100%;
+    height: 100dvh;
+    max-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    overflow: hidden;
+    color: #ffffff;
+  }
+
+  .mobile-np-drag-zone {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 6;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 5px;
+    padding-top: calc(10px + env(safe-area-inset-top, 12px));
+    padding-bottom: 10px;
+    cursor: pointer;
+  }
+
+  .mobile-np-pill {
+    width: 38px;
+    height: 4px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.56);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+  }
+
+  .mobile-np-source {
+    font-size: 12px;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.88);
+    text-shadow: 0 1px 8px rgba(0, 0, 0, 0.72);
+    letter-spacing: 0.01em;
+  }
+
+  .mobile-np-cover-stage {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-start;
+  }
+
+  .mobile-np-hero-art {
+    position: relative;
+    width: 100vw;
+    height: min(50dvh, 100vw);
+    flex-shrink: 0;
+    overflow: hidden;
+    -webkit-mask-image: linear-gradient(
+      to bottom,
+      #000000 0%,
+      #000000 66%,
+      rgba(0, 0, 0, 0.45) 86%,
+      transparent 100%
+    );
+    mask-image: linear-gradient(
+      to bottom,
+      #000000 0%,
+      #000000 66%,
+      rgba(0, 0, 0, 0.45) 86%,
+      transparent 100%
+    );
+  }
+
+  .mobile-np-hero-art img,
+  .mobile-np-hero-art .track-art {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    border-radius: 0 !important;
+    display: block;
+  }
+
+  .mobile-np-track-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 0 22px;
+    margin-top: -16px;
+    position: relative;
+    z-index: 4;
+  }
+
+  .mobile-np-track-text {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .mobile-np-title {
+    margin: 0;
+    font-size: 21px;
+    font-weight: 700;
+    line-height: 1.24;
+    color: #ffffff;
+    letter-spacing: -0.01em;
+    max-width: 100%;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .mobile-np-artist-btn {
+    border: none;
+    background: transparent;
+    padding: 2px 0 0;
+    margin: 0;
+    font-size: 16px;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.74);
+    text-align: left;
+    max-width: 100%;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: pointer;
+  }
+
+  .mobile-np-artist-btn.compact {
+    font-size: 14px;
+  }
+
+  .mobile-np-artist-btn:active {
+    opacity: 0.65;
+  }
+
+  .mobile-np-track-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-shrink: 0;
+  }
+
+  .mobile-np-icon-btn {
+    width: 34px;
+    height: 34px;
+    border-radius: 999px;
+    border: none;
+    background: rgba(255, 255, 255, 0.14);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    color: rgba(255, 255, 255, 0.92);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+
+  .mobile-np-icon-btn.liked {
+    color: #facc15;
+  }
+
+  .mobile-np-lyric-strip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin: 14px 22px 0;
+    padding: 10px 14px;
+    border-radius: 14px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.08);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    color: rgba(255, 255, 255, 0.92);
+    font-size: 15px;
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .mobile-np-lyric-strip.queue-bottom {
+    margin: 4px 22px 8px;
+  }
+
+  .mobile-np-lyric-line {
+    flex: 1;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .mobile-np-compact-header {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: calc(30px + env(safe-area-inset-top, 12px)) 20px 10px;
+    flex-shrink: 0;
+    position: relative;
+    z-index: 4;
+  }
+
+  .mobile-np-compact-thumb {
+    width: 50px;
+    height: 50px;
+    padding: 0;
+    border: none;
+    border-radius: 10px;
+    overflow: hidden;
+    flex-shrink: 0;
+    background: rgba(255, 255, 255, 0.08);
+    cursor: pointer;
+  }
+
+  .mobile-np-compact-thumb img,
+  .mobile-np-compact-thumb .track-art {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+
+  .mobile-np-compact-title {
+    font-size: 16px;
+    font-weight: 700;
+    color: #ffffff;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .mobile-np-mid-scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding: 8px 20px;
+  }
+
+  .mobile-np-queue-pills {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    margin-bottom: 14px;
+  }
+
+  .mobile-np-qpill {
+    height: 36px;
+    border-radius: 10px;
+    border: none;
+    background: rgba(255, 255, 255, 0.14);
+    color: rgba(255, 255, 255, 0.88);
+    font-size: 14px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+
+  .mobile-np-qpill.active {
+    background: #ffffff;
+    color: #111113;
+  }
+
+  .mobile-np-queue-head {
+    margin-bottom: 10px;
+  }
+
+  .mobile-np-qtitle {
+    font-size: 17px;
+    font-weight: 700;
+    color: #ffffff;
+  }
+
+  .mobile-np-qsub {
+    font-size: 13px;
+    color: rgba(255, 255, 255, 0.65);
+  }
+
+  .mobile-np-queue-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .mobile-np-qrow {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    padding: 6px 4px;
+    border: none;
+    background: transparent;
+    color: #ffffff;
+    text-align: left;
+    cursor: pointer;
+    border-radius: 10px;
+  }
+
+  .mobile-np-qrow .row-thumb {
+    width: 46px;
+    height: 46px;
+    border-radius: 8px;
+    overflow: hidden;
+    flex-shrink: 0;
+  }
+
+  .mobile-np-qrow .row-text {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .mobile-np-qrow .row-title {
+    font-size: 14px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .mobile-np-qrow .row-sub {
+    font-size: 12px;
+    color: rgba(255, 255, 255, 0.66);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .mobile-np-controls {
+    flex-shrink: 0;
+    padding: 8px 24px calc(14px + env(safe-area-inset-bottom, 10px));
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    position: relative;
+    z-index: 4;
+  }
+
+  .mobile-np-scrubber input[type="range"] {
+    width: 100%;
+    height: 4px;
+    accent-color: #ffffff;
+    cursor: pointer;
+    margin: 0;
+  }
+
+  .fullscreen-time-row {
+    display: flex;
+    justify-content: space-between;
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    color: rgba(255, 255, 255, 0.68);
+    margin-top: 5px;
+  }
+
+  .mobile-np-transport {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 40px;
+  }
+
+  .mobile-play-clean {
+    width: 58px;
+    height: 58px;
+    border: none;
+    background: transparent !important;
+    color: #ffffff !important;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+
+  .mobile-np-volume {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    color: rgba(255, 255, 255, 0.68);
+  }
+
+  .mobile-np-volume input[type="range"] {
+    flex: 1;
+    height: 3px;
+    accent-color: rgba(255, 255, 255, 0.85);
+  }
+
+  .mobile-np-bottom-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 2px 10px 0;
+  }
+
+  .mobile-np-bar-btn {
+    width: 40px;
+    height: 36px;
+    border: none;
+    border-radius: 10px;
+    background: transparent;
+    color: rgba(255, 255, 255, 0.68);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+
+  .mobile-np-bar-btn.active {
+    background: rgba(255, 255, 255, 0.18);
+    color: #ffffff;
+  }
+
+  .mobile-np-device-btn {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    border: none;
+    background: transparent;
+    color: rgba(255, 255, 255, 0.72);
+    font-size: 10px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  /* Vertical Liquid Glass 3-Dots Card Menu */
+  .mobile-np-menu-scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 950;
+    background: rgba(0, 0, 0, 0.36);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    padding: calc(20px + env(safe-area-inset-top, 10px)) 16px
+      calc(20px + env(safe-area-inset-bottom, 10px));
+  }
+
+  .mobile-np-glass-card {
+    width: min(296px, calc(100vw - 32px));
+    max-height: calc(100dvh - 48px);
+    overflow-y: auto;
+    border-radius: 26px;
+    background: linear-gradient(
+      165deg,
+      rgba(46, 46, 52, 0.74) 0%,
+      rgba(20, 20, 24, 0.86) 100%
+    );
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    box-shadow:
+      0 28px 64px rgba(0, 0, 0, 0.68),
+      inset 0 1px 0 rgba(255, 255, 255, 0.24);
+    backdrop-filter: blur(38px) saturate(190%);
+    -webkit-backdrop-filter: blur(38px) saturate(190%);
+    color: #ffffff;
+    padding: 6px 0;
+    animation: ctxPopIn 150ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .mobile-np-card-like-top {
+    width: 100%;
+    padding: 14px 16px 12px;
+    border: none;
+    background: transparent;
+    color: #ffffff;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .mobile-np-card-div {
+    height: 6px;
+    background: rgba(255, 255, 255, 0.08);
+    margin: 2px 0;
+  }
+
+  .mobile-np-card-row {
+    width: 100%;
+    min-height: 46px;
+    padding: 10px 18px;
+    border: none;
+    background: transparent;
+    color: #ffffff;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    font-size: 15px;
+    font-weight: 500;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .mobile-np-card-row:active {
+    background: rgba(255, 255, 255, 0.12);
+  }
+
+  .mobile-np-card-row.saved {
+    color: rgba(255, 255, 255, 0.92);
+  }
+
+  .mobile-np-card-row.two-line {
+    padding-top: 9px;
+    padding-bottom: 9px;
+  }
+
+  .mobile-np-card-col {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    gap: 1px;
+  }
+
+  .mobile-np-card-col small {
+    font-size: 12px;
+    color: rgba(255, 255, 255, 0.56);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .mobile-np-del-btn {
+    border: none;
+    border-radius: 8px;
+    padding: 4px 8px;
+    background: rgba(239, 68, 68, 0.22);
+    color: #fca5a5;
+    font-size: 12px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    cursor: pointer;
+  }
+
   .fullscreen-overlay {
     padding: 0;
     z-index: 920 !important;

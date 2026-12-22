@@ -8940,6 +8940,130 @@ Full text: https://github.com/dapaaa07/FungChord/blob/main/LICENSE`}</pre>
         onNext={() => void playNextInQueue()}
         onSeekMs={(ms) => void audioSeekMs(ms)}
         onVolumeChange={(v) => void applyDsp({ volume: v })}
+        sourceLabel={`Playing from ${pageTitle()}`}
+        liked={Boolean(
+          currentTrack()?.videoId && likedTrackIds().includes(currentTrack()!.videoId)
+        )}
+        onToggleLike={() => {
+          const cur = currentTrack();
+          if (cur) toggleLikeTrack(cur);
+        }}
+        onOpenArtist={() => {
+          const cur = currentTrack();
+          if (!cur?.artist) return;
+          setFullscreenOpen(false);
+          const artistQuery = cur.artist.replace(/\s*-\s*Topic$/i, "").trim();
+          void (async () => {
+            try {
+              const hits = await ytSearchSongs(artistQuery, "artists");
+              const firstArtist = hits.find((h) => Boolean(h.browseId));
+              await openArtistPage(
+                firstArtist?.browseId ?? null,
+                artistQuery,
+                firstArtist?.thumbnailUrl ?? cur.thumbnailUrl
+              );
+            } catch {
+              await openArtistPage(null, artistQuery, cur.thumbnailUrl);
+            }
+          })();
+        }}
+        onOpenAlbum={() => {
+          const cur = currentTrack();
+          if (!cur) return;
+          setFullscreenOpen(false);
+          if (cur.browseId) {
+            void openArtistPage(cur.browseId, cur.title, cur.thumbnailUrl);
+          } else {
+            setSearchQuery(`${cur.title} ${cur.artist}`);
+            navigate("search");
+            void runSearch("albums");
+          }
+        }}
+        onAddToPlaylist={(e) => {
+          const cur = currentTrack();
+          if (cur) openTrackMenu(cur, e);
+        }}
+        onStartRadio={() => {
+          const cur = currentTrack();
+          if (cur) {
+            setFullscreenOpen(false);
+            void startTrackRadio(cur);
+          }
+        }}
+        onPlayNext={() => {
+          const cur = currentTrack();
+          if (cur) playNextTrackInQueue(cur);
+        }}
+        onAddToQueue={() => {
+          const cur = currentTrack();
+          if (cur) {
+            addToQueue(cur);
+            showActionToast("Added to queue");
+          }
+        }}
+        downloaded={Boolean(
+          currentTrack()?.videoId &&
+            downloadedFiles().some((f) => f.filePath.includes(currentTrack()!.videoId))
+        )}
+        onDownload={() => {
+          const cur = currentTrack();
+          if (cur) {
+            void handleDownloadTrack(cur);
+            showActionToast(`Downloading "${cur.title}"...`);
+          }
+        }}
+        onDeleteDownload={() => {
+          const cur = currentTrack();
+          if (!cur?.videoId) return;
+          const match = downloadedFiles().find((f) => f.filePath.includes(cur.videoId));
+          if (match) {
+            void downloadsDeleteFile(match.filePath).then(() => refreshDownloadsList(downloadsDir()));
+            showActionToast("Deleted from Downloads");
+          }
+        }}
+        onOpenSongInfo={() => {
+          const cur = currentTrack();
+          if (cur) setSongInfoTrack(cur);
+        }}
+        sleepTimerLabel={sleepRemainingLabel()}
+        onCycleSleepTimer={() => {
+          const m = sleepTimerMode();
+          if (m === "off") {
+            setSleepTimer("timer", 15);
+            showActionToast("Sleep timer: 15 min");
+          } else if (m === "timer") {
+            setSleepTimer("track");
+            showActionToast("Sleep timer: End of track");
+          } else {
+            setSleepTimer("off");
+            showActionToast("Sleep timer off");
+          }
+        }}
+        queue={queue()}
+        onPlayQueueIndex={(idx) => {
+          const q = queue();
+          const chosen = q[idx];
+          if (!chosen) return;
+          const rest = q.slice(idx + 1);
+          setQueue(rest);
+          void playTrack(chosen, { keepQueue: rest.length > 0 });
+        }}
+        autoAdvance={autoAdvanceEnabled()}
+        onToggleAutoAdvance={() => setAutoAdvanceEnabled((v) => !v)}
+        crossfadeSecs={crossfadeSecs()}
+        onCycleCrossfade={() => setCrossfadeSecs((v) => (v === 0 ? 4 : v === 4 ? 8 : 0))}
+        onShuffleQueue={() => {
+          setQueue((prev) => {
+            const copy = [...prev];
+            for (let i = copy.length - 1; i > 0; i--) {
+              const j = Math.floor(Math.random() * (i + 1));
+              [copy[i], copy[j]] = [copy[j], copy[i]];
+            }
+            return copy;
+          });
+          showActionToast("Queue shuffled");
+        }}
+        audioDeviceLabel={isAndroidRuntime() ? "Android Audio" : audioState().deviceName || "Audio"}
       />
 
       {/* Quick Search Ctrl+K & Shortcuts Help Ctrl+/ */}

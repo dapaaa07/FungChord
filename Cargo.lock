@@ -348,7 +348,7 @@ checksum = "72503af1e72be411d74ca45cd6b309878fcb35354e252fc2a3a8bda3a97082a0"
 
 [[package]]
 name = "bitchord-audio"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "bitchord-core",
  "cpal",
@@ -364,7 +364,7 @@ dependencies = [
 
 [[package]]
 name = "bitchord-core"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "axum",
  "futures-util",
@@ -380,7 +380,7 @@ dependencies = [
 
 [[package]]
 name = "bitchord-desktop"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "bitchord-audio",
  "bitchord-core",
@@ -399,7 +399,7 @@ dependencies = [
 
 [[package]]
 name = "bitchord-innertube"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "axum",
  "base64 0.22.1",

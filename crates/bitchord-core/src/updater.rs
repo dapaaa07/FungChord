@@ -16,6 +16,7 @@ pub struct AppUpdateInfo {
     pub download_url: Option<String>,
     pub asset_name: Option<String>,
     pub asset_size_bytes: Option<u64>,
+    pub asset_sha256: Option<String>,
     pub check_error: Option<String>,
 }
 
@@ -24,6 +25,7 @@ struct GitHubReleaseAsset {
     name: String,
     browser_download_url: String,
     size: Option<u64>,
+    digest: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -119,6 +121,7 @@ fn build_update_info(current_version: &str, rel: GitHubReleasePayload) -> AppUpd
         download_url: chosen.map(|a| a.browser_download_url.clone()),
         asset_name: chosen.map(|a| a.name.clone()),
         asset_size_bytes: chosen.and_then(|a| a.size),
+        asset_sha256: chosen.and_then(|a| a.digest.clone()).and_then(|d| d.strip_prefix("sha256:").map(str::to_string)).filter(|d| d.len()==64),
         check_error: None,
     }
 }
@@ -158,6 +161,7 @@ pub async fn check_github_release_update(
                     download_url: None,
                     asset_name: None,
                     asset_size_bytes: None,
+            asset_sha256: None,
                     check_error: Some(err.to_string()),
                 };
             }
@@ -195,6 +199,7 @@ pub async fn check_github_release_update(
                 download_url: None,
                 asset_name: None,
                 asset_size_bytes: None,
+            asset_sha256: None,
                 check_error: None,
             };
         }
@@ -210,6 +215,7 @@ pub async fn check_github_release_update(
                 download_url: None,
                 asset_name: None,
                 asset_size_bytes: None,
+            asset_sha256: None,
                 check_error: Some(format!("GitHub API returned HTTP {}", r.status().as_u16())),
             };
         }
@@ -225,10 +231,29 @@ pub async fn check_github_release_update(
                 download_url: None,
                 asset_name: None,
                 asset_size_bytes: None,
+            asset_sha256: None,
                 check_error: Some(err.to_string()),
             };
         }
     }
+}
+
+pub fn verify_download_bytes(expected_size: Option<u64>, expected_sha256: Option<&str>, path: &std::path::Path) -> Result<(), String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let len = file.metadata().map_err(|e| e.to_string())?.len();
+    if let Some(size) = expected_size {
+        if len != size { return Err("Downloaded update size does not match the release".into()); }
+    }
+    if let Some(expected) = expected_sha256.filter(|d| d.len() == 64) {
+        let mut hasher = Sha256::new();
+        let mut buf = [0u8; 65536];
+        loop { let n = file.read(&mut buf).map_err(|e| e.to_string())?; if n == 0 { break; } hasher.update(&buf[..n]); }
+        let actual: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        if !actual.eq_ignore_ascii_case(expected) { return Err("Downloaded update failed its SHA-256 check".into()); }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -253,11 +278,13 @@ mod tests {
                 name: "FungChord_0.2.0_x64_en-US.msi".into(),
                 browser_download_url: "https://example.com/app.msi".into(),
                 size: Some(6_500_000),
+                digest: None,
             },
             GitHubReleaseAsset {
                 name: "FungChord_0.2.0_x64-setup.exe".into(),
                 browser_download_url: "https://example.com/setup.exe".into(),
                 size: Some(5_300_000),
+                digest: None,
             },
         ];
         let picked = select_windows_installer(&assets).expect("installer selected");
@@ -268,11 +295,13 @@ mod tests {
                 name: "FungChord_0.2.0_x64-setup.exe".into(),
                 browser_download_url: "https://example.com/setup.exe".into(),
                 size: Some(5_300_000),
+                digest: None,
             },
             GitHubReleaseAsset {
                 name: "FungChord_0.2.0_android_arm64.apk".into(),
                 browser_download_url: "https://example.com/app.apk".into(),
                 size: Some(18_000_000),
+                digest: Some("sha256:".to_string() + &"a".repeat(64)),
             },
         ];
         let picked_apk = select_platform_installer(&android_assets, true).expect("apk selected");

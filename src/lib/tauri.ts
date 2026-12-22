@@ -499,6 +499,7 @@ export interface AppUpdateInfo {
   downloadUrl: string | null;
   assetName: string | null;
   assetSizeBytes: number | null;
+  assetSha256: string | null;
   checkError: string | null;
 }
 
@@ -513,11 +514,15 @@ export interface UpdateProgressEvent {
 export const appCheckUpdate = (repo?: string | null) =>
   invoke<AppUpdateInfo>("app_check_update", { repo: repo ?? null });
 
-export const appDownloadAndInstallUpdate = (downloadUrl: string, assetName?: string | null) =>
+export const appDownloadAndInstallUpdate = (info: AppUpdateInfo) =>
   invoke<string>("app_download_and_install_update", {
-    downloadUrl,
-    assetName: assetName ?? null,
+    downloadUrl: info.downloadUrl,
+    assetName: info.assetName,
+    assetSizeBytes: info.assetSizeBytes,
+    assetSha256: info.assetSha256,
   });
+
+export const appCancelUpdate = () => invoke<void>("app_cancel_update");
 
 export const openExternalUrl = (url: string) =>
   invoke<void>("open_external_url", { url });

@@ -107,7 +107,7 @@ import {
   type TrackProbeResult,
   type UpdateProgressEvent,
   type YtResolvedPlayback,
-  appCheckUpdate,
+  appCheckUpdate, appCancelUpdate,
   appDownloadAndInstallUpdate,
   audioGetDsp,
   audioGetState,
@@ -2098,7 +2098,7 @@ export function App() {
       message: `Preparing download for v${target.latestVersion}...`,
     });
     try {
-      await appDownloadAndInstallUpdate(target.downloadUrl, target.assetName);
+      await appDownloadAndInstallUpdate(target);
     } catch (e) {
       setUpdateError(String(e));
       setUpdateInstalling(false);
@@ -9135,89 +9135,50 @@ Full text: https://github.com/dapaaa07/FungChord/blob/main/LICENSE`}</pre>
         <div class="action-toast">{actionToast()}</div>
       </Show>
 
-      {/* Auto-Updater Notification Banner (controlled by updateNotifEnabled, ON by default) */}
-      <Show
-        when={
-          updateNotifEnabled() &&
-          !updateBannerDismissed() &&
-          updateInfo()?.updateAvailable
-        }
-      >
-        {(info) => (
-          <div class="update-toast-card" role="status" aria-live="polite">
-            <div class="update-toast-head">
-              <div>
-                <div class="update-toast-title">
-                  Update Available: FungChord v{updateInfo()!.latestVersion}
-                </div>
-                <div class="update-toast-sub">
-                  {updateInfo()!.releaseTitle}
-                  {updateInfo()!.assetSizeBytes
-                    ? ` · ${(updateInfo()!.assetSizeBytes! / (1024 * 1024)).toFixed(1)} MB`
-                    : ""}
-                </div>
+      {/* Software Update dialog, mirroring BitChord original: once-per-launch
+          frosted alert, what's-new notes, hairline stacked actions. */}
+      <Show when={updateNotifEnabled() && !updateBannerDismissed() && updateInfo()?.updateAvailable}>
+        <div class="update-scrim" onClick={() => setUpdateBannerDismissed(true)}>
+          <div class="update-alert" role="alertdialog" aria-label="Software Update" onClick={(e) => e.stopPropagation()}>
+            <div class="update-alert-body">
+              <div class="update-alert-title">Software Update</div>
+              <div class="update-alert-text">
+                {updateInstalling()
+                  ? `Downloading FungChord v${updateInfo()!.latestVersion}...`
+                  : updateError()
+                    ? `The update to FungChord v${updateInfo()!.latestVersion} could not be completed.`
+                    : `FungChord v${updateInfo()!.latestVersion} is available${updateInfo()!.assetSizeBytes ? ` (${(updateInfo()!.assetSizeBytes! / 1048576).toFixed(1)} MB)` : ""}.`}
               </div>
-              <button
-                type="button"
-                class="update-toast-close"
-                title="Dismiss"
-                onClick={() => setUpdateBannerDismissed(true)}
-              >
-                Later
-              </button>
-            </div>
-
-            <Show when={updateProgress()}>
-              {(prog) => (
-                <div class="update-progress-wrap">
-                  <div class="update-toast-sub" style={{ "margin-bottom": "5px" }}>
-                    {prog().message}
-                  </div>
-                  <div class="update-progress-track">
-                    <div
-                      class="update-progress-fill"
-                      style={{ width: `${prog().percent}%` }}
-                    />
-                  </div>
+              <Show when={updateInstalling() || updateError()}>
+                <div class="update-hairline-track">
+                  <div class="update-hairline-fill" style={{ width: `${updateProgress()?.percent ?? 0}%` }} />
                 </div>
-              )}
-            </Show>
-
-            <Show when={updateError()}>
-              <div class="update-toast-err">{updateError()}</div>
-            </Show>
-
-            <div class="update-toast-actions">
-              <Show when={updateInfo()?.downloadUrl && !updateInstalling()}>
-                <button
-                  type="button"
-                  class="pill-btn primary"
-                  onClick={() => void installAvailableUpdate(updateInfo())}
-                >
-                  Download &amp; Install
-                </button>
               </Show>
-              <button
-                type="button"
-                class="pill-btn"
-                onClick={() => void openExternalUrl(updateInfo()!.releaseUrl)}
-              >
-                Release Page
-              </button>
-              <button
-                type="button"
-                class="update-mute-link"
-                onClick={() => {
-                  setUpdateNotifEnabled(false);
-                  localStorage.setItem("bitchord_update_notif", "0");
-                  setUpdateBannerDismissed(true);
-                }}
-              >
-                Turn off notifications
-              </button>
+              <Show when={updateError()}><div class="update-alert-err">{updateError()}</div></Show>
+              <Show when={updateInfo()!.releaseNotes}>
+                <div class="update-alert-rule" />
+                <div class="update-whats-new">What's New</div>
+                <div class="update-notes">{updateInfo()!.releaseNotes}</div>
+              </Show>
             </div>
+            <div class="update-alert-rule" />
+            <Show when={updateInstalling()} fallback={
+              <>
+                <Show when={updateInfo()!.downloadUrl} fallback={
+                  <button class="update-action strong" onClick={() => void openExternalUrl(updateInfo()!.releaseUrl)}>Open Releases Page</button>
+                }>
+                  <button class="update-action strong" onClick={() => void installAvailableUpdate(updateInfo())}>
+                    {updateError() ? "Try Again" : "Download Now"}
+                  </button>
+                </Show>
+                <div class="update-alert-rule" />
+                <button class="update-action" onClick={() => setUpdateBannerDismissed(true)}>Remind Me Later</button>
+              </>
+            }>
+              <button class="update-action" onClick={() => { void appCancelUpdate(); setUpdateInstalling(false); }}>Cancel</button>
+            </Show>
           </div>
-        )}
+        </div>
       </Show>
     </div>
   );

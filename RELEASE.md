@@ -1,14 +1,15 @@
-# FungChord Desktop & Android v0.1.6
+# FungChord Desktop & Android v0.1.7
 
-Release **v0.1.6** fixes Android playback still failing with `NotSupportedError: Failed to load because no supported source was found` on v0.1.5, and restyles the mobile layout to match the reference design.
+Release **v0.1.7** aligns the update system with the original BitChord (kushagrasinghx/BitChord), keeping the FungChord name and logo and the lightweight Rust rewrite goal (installer stays around 6 MB, far below the 100 MB target).
 
-## What's New in v0.1.6
-- **Upstream stream probing**: format URLs are now probed with a 2-byte Range request before proxy tickets are registered. Guest VISIONOS/ANDROID_VR googlevideo URLs are frequently rejected upstream with HTTP 403 (PO-token/SABR enforcement) even though the player response lists them, and same-client format fallbacks all failed identically. If no format from the first client streams, playback now falls through to the other player clients (IOS, ANDROID_VR, WEB_REMIX, VISIONOS) until one actually streams.
-- **Upstream status in errors**: if every probed upstream rejects the stream, the error shown in the dock includes the per-client, per-itag HTTP statuses, and the stream proxy returns an `x-upstream-status` header plus the upstream status in its error body.
-- **Mobile layout**: pure black background, white FungChord logo top-left with account avatar top-right, mood chips (Feel good, Energize, Relax, Commute, Workout), Top Picks for You as large horizontal-scroll cards with bottom overlay text, Recents as a simple list, dark rounded floating mini player above a dark pill bottom navigation (Home, Explore, Radio, Library, Search) with the active tab highlighted. Desktop layout is unchanged.
-- OAuth device-flow sign-in remains the primary sign-in on every platform; pasting a cookie stays an optional fallback.
+## What's New in v0.1.7
+- **Software Update dialog**: the once-per-launch update notice is now the original's frosted alert (270px card, 14px corner, hairline stacked actions) with the release's What's New notes, Download Now / Remind Me Later, a hairline progress fill while downloading, and Cancel.
+- **Verified downloads**: the update asset's size and GitHub-published SHA-256 digest are checked before the installer ever sees the file; a failed check deletes the download.
+- **Resumable downloads**: update bytes land in a `.part` file and an interrupted download resumes with an HTTP Range request instead of starting over.
+- **Android in-app install**: the downloaded APK is handed to the system package installer from inside the app (with the install-unknown-apps permission declared), instead of only downloading. Windows keeps the passive NSIS/MSI update flow.
+- Updates are checked once per launch against GitHub Releases of dapaaa07/FungChord; notification and auto-install toggles remain in Settings.
 
 ## Downloads
-- **Android ARM64 APK**: `FungChord_0.1.6_android_arm64.apk`
-- **Windows x64 Setup (Recommended)**: `FungChord_0.1.6_x64-setup.exe`
-- **Windows x64 MSI**: `FungChord_0.1.6_x64_en-US.msi`
+- **Android ARM64 APK**: `FungChord_0.1.7_android_arm64.apk`
+- **Windows x64 Setup (Recommended)**: `FungChord_0.1.7_x64-setup.exe`
+- **Windows x64 MSI**: `FungChord_0.1.7_x64_en-US.msi`

@@ -16,6 +16,6 @@ pub use listen_together::{
 pub use models::{AudioOutputMode, EngineStatus, ProxyStreamSpec, TrackProbeResult};
 pub use stream_proxy::StreamProxy;
 pub use updater::{
-    check_github_release_update, is_newer_version, parse_semver_tuple, AppUpdateInfo,
+    check_github_release_update, is_newer_version, verify_download_bytes, parse_semver_tuple, AppUpdateInfo,
     DEFAULT_GITHUB_REPO,
 };

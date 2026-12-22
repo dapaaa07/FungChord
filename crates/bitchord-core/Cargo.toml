@@ -14,3 +14,4 @@ thiserror.workspace = true
 tokio.workspace = true
 tokio-tungstenite.workspace = true
 tracing.workspace = true
+sha2 = "0.11"

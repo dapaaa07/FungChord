@@ -9,6 +9,8 @@ class MobileAudioEngine {
   private lastError: string | null = null;
   private isBuffering = false;
   private started = false;
+  private playSeq = 0;
+  private activeSrc = "";
   private userVolume = 1;
   private fadeGain = 1;
   private muted = false;
@@ -21,6 +23,12 @@ class MobileAudioEngine {
     onSeekMs?: (ms: number) => void;
   } = {};
 
+  private isEventForActiveTrack(el: HTMLAudioElement): boolean {
+    if (!this.activeSrc) return false;
+    const attr = el.getAttribute("src") || "";
+    return attr === this.activeSrc || el.currentSrc === this.activeSrc;
+  }
+
   private ensureElement(): HTMLAudioElement {
     if (this.audio) return this.audio;
     const el = new Audio();
@@ -31,33 +39,39 @@ class MobileAudioEngine {
     el.playbackRate = this.speed;
 
     el.addEventListener("waiting", () => {
+      if (!this.isEventForActiveTrack(el)) return;
       this.isBuffering = true;
     });
     el.addEventListener("playing", () => {
+      if (!this.isEventForActiveTrack(el)) return;
       this.isBuffering = false;
       this.lastError = null;
       this.syncMediaSessionPlaybackState();
     });
     el.addEventListener("pause", () => {
+      if (!this.isEventForActiveTrack(el)) return;
       this.syncMediaSessionPlaybackState();
     });
     el.addEventListener("ended", () => {
+      if (!this.isEventForActiveTrack(el)) return;
       this.started = false;
       this.isBuffering = false;
       this.syncMediaSessionPlaybackState();
     });
     el.addEventListener("error", () => {
+      if (!this.isEventForActiveTrack(el)) return;
+      const seq = this.playSeq;
+      const src = this.activeSrc;
       this.isBuffering = false;
       this.started = false;
       const code = el.error?.code;
-      const src = el.currentSrc || el.src;
       const baseMsg =
         (el.error?.message || "Android audio playback error") +
         (code ? ` (media error code ${code}, src ${src})` : "");
       this.lastError = baseMsg;
       if (src) {
         void this.diagnoseStreamUrl(src).then((diag) => {
-          if (diag && this.lastError === baseMsg) {
+          if (seq === this.playSeq && diag && this.lastError === baseMsg) {
             this.lastError = `${baseMsg} ${diag}`;
           }
         });
@@ -128,7 +142,10 @@ class MobileAudioEngine {
 
   private async diagnoseStreamUrl(url: string): Promise<string> {
     if (!url || typeof fetch === "undefined") return "";
-    const probeRange = async (range: string, label: string): Promise<{ text: string; total: number | null }> => {
+    const probeRange = async (
+      range: string,
+      label: string
+    ): Promise<{ text: string; total: number | null }> => {
       const ac = typeof AbortController !== "undefined" ? new AbortController() : null;
       const timer = ac ? window.setTimeout(() => ac.abort(), 4500) : null;
       try {
@@ -168,27 +185,69 @@ class MobileAudioEngine {
     artist?: string | null,
     durationHintMs?: number | null
   ): Promise<AudioPipelineState> {
+    const seq = ++this.playSeq;
     const el = this.ensureElement();
+
+    // Cleanly tear down any previous track before loading the new source so
+    // Android WebView doesn't emit stale AbortError/error events on switch.
+    this.activeSrc = "";
+    try {
+      el.pause();
+    } catch {
+      // ignore
+    }
+
     this.title = title ?? null;
     this.artist = artist ?? null;
     this.durationHintMs = durationHintMs ?? null;
     this.lastError = null;
     this.isBuffering = true;
     this.started = true;
-    el.src = url;
+    this.activeSrc = url;
+
     el.volume = Math.max(0, Math.min(1, this.userVolume * this.fadeGain));
     el.muted = this.muted;
     el.playbackRate = this.speed;
-    this.syncMediaSessionMetadata();
+    el.src = url;
     try {
-      await el.play();
-      this.isBuffering = false;
-    } catch (e) {
-      this.isBuffering = false;
-      const diag = await this.diagnoseStreamUrl(url);
-      this.lastError = `${String(e)} ${diag} (src ${url})`;
+      el.load();
+    } catch {
+      // ignore
     }
-    this.syncMediaSessionPlaybackState();
+    this.syncMediaSessionMetadata();
+
+    const tryPlay = async (attempt: number): Promise<void> => {
+      if (seq !== this.playSeq) return;
+      try {
+        await el.play();
+        if (seq === this.playSeq) {
+          this.isBuffering = false;
+          this.lastError = null;
+        }
+      } catch (e) {
+        if (seq !== this.playSeq) return;
+        const name = (e as { name?: string } | null)?.name || "";
+        if (name === "AbortError" && attempt < 2) {
+          await new Promise((r) => window.setTimeout(r, 140));
+          return tryPlay(attempt + 1);
+        }
+        if (name === "AbortError") {
+          // Superseded or transient interrupt; don't poison UI with a false error.
+          return;
+        }
+        this.isBuffering = false;
+        this.started = false;
+        const diag = await this.diagnoseStreamUrl(url);
+        if (seq === this.playSeq) {
+          this.lastError = `${String(e)} ${diag} (src ${url})`;
+        }
+      }
+    };
+
+    await tryPlay(0);
+    if (seq === this.playSeq) {
+      this.syncMediaSessionPlaybackState();
+    }
     return this.getState();
   }
 
@@ -206,7 +265,10 @@ class MobileAudioEngine {
         await this.audio.play();
         this.lastError = null;
       } catch (e) {
-        this.lastError = String(e);
+        const name = (e as { name?: string } | null)?.name || "";
+        if (name !== "AbortError") {
+          this.lastError = String(e);
+        }
       }
       this.syncMediaSessionPlaybackState();
     }
@@ -214,10 +276,16 @@ class MobileAudioEngine {
   }
 
   stop(): AudioPipelineState {
+    this.playSeq++;
+    this.activeSrc = "";
     if (this.audio) {
       this.audio.pause();
       this.audio.removeAttribute("src");
-      this.audio.load();
+      try {
+        this.audio.load();
+      } catch {
+        // ignore
+      }
     }
     this.started = false;
     this.isBuffering = false;

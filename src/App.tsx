@@ -824,6 +824,7 @@ export function App() {
 
   let prevWasPlaying = false;
   let manualStopLock = false;
+  let activePlayReqId = 0;
   let advancingAuto = false;
   let retriedWebRemixForVideoId: string | null = null;
   let scrobbledTrackKey: string | null = null;
@@ -1778,11 +1779,16 @@ export function App() {
       setPlayedStack((s) => [...s.slice(-24), previous]);
     }
 
+    const reqId = ++activePlayReqId;
     manualStopLock = true;
+    prevWasPlaying = false;
     setResolvingTrack(true);
     setStatusError("");
     setCurrentTrack(track);
     pushHistory(track);
+    // Stop previous track immediately so switching songs cuts old audio cleanly
+    // and frees the previous StreamProxy HTTP socket before resolving the next one.
+    void audioStop().catch(() => {});
 
     // Fetch LrcLib lyrics in parallel without blocking playback start
     void loadLyricsForTrack(track);
@@ -1816,6 +1822,7 @@ export function App() {
           cacheLimitMb: songCacheLimitMb(),
         }
       );
+      if (reqId !== activePlayReqId) return;
       setResolvedPlayback(resolved);
 
       const finalTrack: SearchTrackResult = {
@@ -1857,7 +1864,7 @@ export function App() {
                 Number.isFinite(durationHint) ? durationHint : null
               );
               for (const fallbackUrl of urls.slice(1)) {
-                if (!st.lastError) break;
+                if (reqId !== activePlayReqId || !st.lastError) break;
                 st = await audioPlayUrl(
                   fallbackUrl,
                   finalTrack.title,
@@ -1868,6 +1875,7 @@ export function App() {
               }
               return st;
             })();
+        if (reqId !== activePlayReqId) return;
         manualStopLock = false;
         setAudioState(state);
         if (cf > 0 && !state.lastError) {
@@ -1911,17 +1919,23 @@ export function App() {
           }
         }
       } else {
+      if (reqId === activePlayReqId) {
         manualStopLock = false;
         setStatusError(
           resolved.player.playabilityReason ||
             `Stream unavailable (${resolved.player.playabilityStatus})`
         );
       }
+      }
     } catch (e) {
-      manualStopLock = false;
-      setStatusError(String(e));
+      if (reqId === activePlayReqId) {
+        manualStopLock = false;
+        setStatusError(String(e));
+      }
     } finally {
-      setResolvingTrack(false);
+      if (reqId === activePlayReqId) {
+        setResolvingTrack(false);
+      }
     }
   };
 
@@ -1967,6 +1981,10 @@ export function App() {
     } else if (st.isPlaying && st.isPaused) {
       const next = await audioResume();
       setAudioState(next);
+      if (!next.isPlaying && !next.isBuffering && currentTrack()) {
+        await playTrack(currentTrack()!, { skipPrevPush: true, keepQueue: true });
+        return;
+      }
       syncDiscordPresence(currentTrack(), true, next.positionMs, next.durationMs);
       if (partyView()?.active) {
         void partyControl({ type: "control", action: "play", positionMs: next.positionMs }).catch(() => {});
@@ -2507,6 +2525,7 @@ export function App() {
             next.lastError.includes("403")
           ) {
             retriedWebRemixForVideoId = active.videoId;
+            const retryReqId = activePlayReqId;
             try {
               setResolvingTrack(true);
               const durHintMs = parseDurationHintMs(active.duration);
@@ -2525,6 +2544,7 @@ export function App() {
                   potatoMode: potatoMode(),
                 }
               );
+              if (retryReqId !== activePlayReqId) return;
               setResolvedPlayback(fallbackRes);
               if (fallbackRes.proxiedAudioUrl) {
                 setStatusError("");
@@ -2538,10 +2558,13 @@ export function App() {
                   fallbackRes.player.audioFormats[0]?.loudnessDb ?? null,
                   Number.isFinite(dur) ? dur : null
                 );
+                if (retryReqId !== activePlayReqId) return;
                 setAudioState(retriedState);
               }
             } finally {
-              setResolvingTrack(false);
+              if (retryReqId === activePlayReqId) {
+                setResolvingTrack(false);
+              }
             }
           }
         }

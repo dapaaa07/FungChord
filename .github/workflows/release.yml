@@ -179,14 +179,28 @@ jobs:
             }
           '
 
-      - name: Patch AndroidManifest for localhost StreamProxy, audio & in-app APK install
+      - name: Patch AndroidManifest & Gradle for localhost StreamProxy, audio & in-app APK install
         run: |
           python3 - <<'EOF'
           from pathlib import Path
+          import re
           manifest = Path("src-tauri/gen/android/app/src/main/AndroidManifest.xml")
           txt = manifest.read_text(encoding="utf-8")
-          if "usesCleartextTraffic" not in txt:
+          if 'android:usesCleartextTraffic="${usesCleartextTraffic}"' in txt:
+              txt = txt.replace(
+                  'android:usesCleartextTraffic="${usesCleartextTraffic}"',
+                  'android:usesCleartextTraffic="true"',
+                  1,
+              )
+          elif 'android:usesCleartextTraffic="false"' in txt:
+              txt = txt.replace(
+                  'android:usesCleartextTraffic="false"',
+                  'android:usesCleartextTraffic="true"',
+                  1,
+              )
+          elif 'android:usesCleartextTraffic=' not in txt:
               txt = txt.replace("<application", '<application android:usesCleartextTraffic="true"', 1)
+          assert 'android:usesCleartextTraffic="true"' in txt, "Failed to force usesCleartextTraffic=true in AndroidManifest.xml"
           perms = [
               '<uses-permission android:name="android.permission.WAKE_LOCK" />',
               '<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />',
@@ -197,6 +211,18 @@ jobs:
                   txt = txt.replace("<application", f"    {p}\n    <application", 1)
           manifest.write_text(txt, encoding="utf-8")
           print(manifest.read_text(encoding="utf-8"))
+
+          gradle = Path("src-tauri/gen/android/app/build.gradle.kts")
+          if gradle.exists():
+              gtxt = gradle.read_text(encoding="utf-8")
+              gtxt = re.sub(
+                  r'manifestPlaceholders\["usesCleartextTraffic"\]\s*=\s*"false"',
+                  'manifestPlaceholders["usesCleartextTraffic"] = "true"',
+                  gtxt,
+              )
+              gradle.write_text(gtxt, encoding="utf-8")
+              assert 'manifestPlaceholders["usesCleartextTraffic"] = "false"' not in gtxt
+              print("Patched build.gradle.kts usesCleartextTraffic=true")
           EOF
 
       - name: Build Signed Android ARM64 APK (permanent keystore from GitHub Secrets)

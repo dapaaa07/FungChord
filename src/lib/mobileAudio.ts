@@ -50,9 +50,18 @@ class MobileAudioEngine {
       this.isBuffering = false;
       this.started = false;
       const code = el.error?.code;
-      this.lastError =
+      const src = el.currentSrc || el.src;
+      const baseMsg =
         (el.error?.message || "Android audio playback error") +
-        (code ? ` (media error code ${code}, src ${el.currentSrc || el.src})` : "");
+        (code ? ` (media error code ${code}, src ${src})` : "");
+      this.lastError = baseMsg;
+      if (src) {
+        void this.diagnoseStreamUrl(src).then((diag) => {
+          if (diag && this.lastError === baseMsg) {
+            this.lastError = `${baseMsg} ${diag}`;
+          }
+        });
+      }
     });
 
     this.audio = el;
@@ -119,7 +128,7 @@ class MobileAudioEngine {
 
   private async diagnoseStreamUrl(url: string): Promise<string> {
     if (!url || typeof fetch === "undefined") return "";
-    const probeRange = async (range: string, label: string): Promise<string> => {
+    const probeRange = async (range: string, label: string): Promise<{ text: string; total: number | null }> => {
       const ac = typeof AbortController !== "undefined" ? new AbortController() : null;
       const timer = ac ? window.setTimeout(() => ac.abort(), 4500) : null;
       try {
@@ -130,6 +139,8 @@ class MobileAudioEngine {
         const up = res.headers.get("x-upstream-status") || "-";
         const ct = res.headers.get("content-type") || "-";
         const cr = res.headers.get("content-range") || "-";
+        const m = /\/(\d+)$/.exec(cr);
+        const total = m ? Number(m[1]) : null;
         let extra = "";
         if (!res.ok) {
           try {
@@ -138,16 +149,17 @@ class MobileAudioEngine {
             // ignore
           }
         }
-        return `${label}=${res.status}/up:${up} ct=${ct} cr=${cr}${extra}`;
+        return { text: `${label}=${res.status}/up:${up} ct=${ct} cr=${cr}${extra}`, total };
       } catch (e) {
-        return `${label}=fetchErr(${String(e)})`;
+        return { text: `${label}=fetchErr(${String(e)})`, total: null };
       } finally {
         if (timer !== null) window.clearTimeout(timer);
       }
     };
     const p0 = await probeRange("bytes=0-1", "p0");
-    const p1m = await probeRange("bytes=1048576-1048577", "p1M");
-    return `[${p0}; ${p1m}]`;
+    const tailPos = p0.total && p0.total > 1200000 ? p0.total - 1024 : 1048576;
+    const ptail = await probeRange(`bytes=${tailPos}-${tailPos + 1}`, "ptail");
+    return `[${p0.text}; ${ptail.text}]`;
   }
 
   async playUrl(

@@ -7,6 +7,7 @@ use axum::{
     routing::get,
     Router,
 };
+use futures_util::{stream, StreamExt};
 use std::{
     collections::HashMap,
     net::SocketAddr,
@@ -166,20 +167,20 @@ async fn handle_stream_options() -> Response {
     resp
 }
 
-fn bounded_fallback_range(requested: Option<&str>) -> String {
-    const CHUNK_BYTES: u64 = 512 * 1024;
-    if let Some(val) = requested {
-        if let Some(rest) = val.trim().strip_prefix("bytes=") {
-            if let Some((start_s, end_s)) = rest.split(',').next().unwrap_or("").trim().split_once('-') {
-                if end_s.is_empty() {
-                    if let Ok(start) = start_s.parse::<u64>() {
-                        return format!("bytes={start}-{}", start + CHUNK_BYTES - 1);
-                    }
-                }
-            }
-        }
+const CHUNK_BYTES: u64 = 1024 * 1024;
+
+fn parse_open_range_start(requested: Option<&str>) -> Option<u64> {
+    let val = requested?;
+    let rest = val.trim().strip_prefix("bytes=")?;
+    let (start_s, end_s) = rest.split(',').next().unwrap_or("").trim().split_once('-')?;
+    if !end_s.is_empty() {
+        return None;
     }
-    format!("bytes=0-{}", CHUNK_BYTES - 1)
+    start_s.parse::<u64>().ok()
+}
+
+fn is_googlevideo_url(url: &str) -> bool {
+    url.contains("googlevideo.com")
 }
 
 async fn handle_stream(
@@ -203,9 +204,11 @@ async fn handle_stream(
         .and_then(|v| v.to_str().ok())
         .map(|s| s.to_string());
 
-    let upstream_range = client_range_str
-        .clone()
-        .unwrap_or_else(|| "bytes=0-".to_string());
+    let open_start = if client_range_str.is_none() {
+        Some(0u64)
+    } else {
+        parse_open_range_start(client_range_str.as_deref())
+    };
 
     let send_upstream = |range_val: String| {
         let mut upstream = state.client.get(&spec.url);
@@ -220,9 +223,21 @@ async fn handle_stream(
         upstream.header(header::RANGE, range_val).send()
     };
 
-    let is_open_ended = upstream_range.ends_with('-');
-    let mut used_bounded_fallback = false;
-    let mut resp = match send_upstream(upstream_range.clone()).await {
+    // For open-ended requests against googlevideo.com, proactively stream in
+    // bounded 1 MiB Range chunks (matching BitChord's ChunkedDataSource.kt).
+    // Measured live: open-ended GET throttles to ~32 KB/s while 1 MiB bounded
+    // Range chunks sustain 5–7.6 MB/s and avoid open-ended HTTP 403 rejections.
+    let use_chunked_open = open_start.is_some() && is_googlevideo_url(&spec.url);
+    let initial_range = if let (true, Some(start)) = (use_chunked_open, open_start) {
+        format!("bytes={start}-{}", start + CHUNK_BYTES - 1)
+    } else {
+        client_range_str
+            .clone()
+            .unwrap_or_else(|| "bytes=0-".to_string())
+    };
+
+    let mut chunked_mode = use_chunked_open;
+    let mut resp = match send_upstream(initial_range.clone()).await {
         Ok(r) => r,
         Err(err) => {
             warn!("upstream media fetch failed for {id}: {err}");
@@ -232,15 +247,16 @@ async fn handle_stream(
         }
     };
 
-    // Some googlevideo edges reject open-ended `bytes=start-` requests with 403
-    // while accepting bounded chunk ranges (matching BitChord's ChunkedDataSource).
-    if resp.status() == StatusCode::FORBIDDEN && is_open_ended {
-        let fallback_range = bounded_fallback_range(client_range_str.as_deref());
-        debug!("upstream 403 on open-ended {upstream_range}; retrying with {fallback_range}");
+    // Non-googlevideo fallback: if an open-ended request is rejected with 403,
+    // transparently switch into bounded 1 MiB chunk stitching as well.
+    if resp.status() == StatusCode::FORBIDDEN && open_start.is_some() && !chunked_mode {
+        let start = open_start.unwrap_or(0);
+        let fallback_range = format!("bytes={start}-{}", start + CHUNK_BYTES - 1);
+        debug!("upstream 403 on open-ended {initial_range}; switching to chunked {fallback_range}");
         if let Ok(retried) = send_upstream(fallback_range).await {
             if retried.status().is_success() {
                 resp = retried;
-                used_bounded_fallback = true;
+                chunked_mode = true;
             }
         }
     }
@@ -305,27 +321,42 @@ async fn handle_stream(
         builder = builder.header(header::CONTENT_TYPE, ct);
     }
 
-    if response_status == StatusCode::OK {
-        let total_len = if used_bounded_fallback {
+    let total_len_opt = resp
+        .headers()
+        .get(header::CONTENT_RANGE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(parse_total_from_content_range)
+        .or_else(|| {
             resp.headers()
                 .get(header::CONTENT_LENGTH)
                 .and_then(|v| v.to_str().ok())
                 .and_then(|s| s.parse::<u64>().ok())
-        } else {
-            resp.headers()
-                .get(header::CONTENT_RANGE)
-                .and_then(|v| v.to_str().ok())
-                .and_then(parse_total_from_content_range)
-                .or_else(|| {
-                    resp.headers()
-                        .get(header::CONTENT_LENGTH)
-                        .and_then(|v| v.to_str().ok())
-                        .and_then(|s| s.parse::<u64>().ok())
-                })
-        };
-        if let Some(len) = total_len {
+        });
+
+    let first_chunk_len = resp
+        .headers()
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.parse::<u64>().ok());
+
+    let start_pos = open_start.unwrap_or(0);
+    let stitch_chunks = chunked_mode
+        && upstream_status == StatusCode::PARTIAL_CONTENT
+        && total_len_opt.is_some();
+
+    if response_status == StatusCode::OK {
+        if let Some(len) = total_len_opt {
             builder = builder.header(header::CONTENT_LENGTH, len.to_string());
         }
+    } else if stitch_chunks {
+        let total = total_len_opt.unwrap();
+        let end = total.saturating_sub(1);
+        builder = builder
+            .header(header::CONTENT_LENGTH, total.saturating_sub(start_pos).to_string())
+            .header(
+                header::CONTENT_RANGE,
+                format!("bytes {start_pos}-{end}/{total}"),
+            );
     } else {
         for hdr in [header::CONTENT_LENGTH, header::CONTENT_RANGE] {
             if let Some(val) = resp.headers().get(&hdr) {
@@ -334,7 +365,75 @@ async fn handle_stream(
         }
     }
 
-    let body = Body::from_stream(resp.bytes_stream());
+    let body = if stitch_chunks {
+        let total = total_len_opt.unwrap();
+        let next_start = start_pos.saturating_add(first_chunk_len.unwrap_or(0));
+        let client = state.client.clone();
+        let url = spec.url.clone();
+        let headers = spec.headers.clone();
+        let first_stream = resp.bytes_stream().boxed();
+        let chained = stream::unfold(
+            (Some(first_stream), next_start),
+            move |(mut active, mut pos)| {
+                let client = client.clone();
+                let url = url.clone();
+                let headers = headers.clone();
+                async move {
+                    loop {
+                        if let Some(mut s) = active.take() {
+                            if let Some(item) = s.next().await {
+                                return Some((item, (Some(s), pos)));
+                            }
+                        }
+                        if pos >= total {
+                            return None;
+                        }
+                        let end = (pos + CHUNK_BYTES - 1).min(total - 1);
+                        let range_hdr = format!("bytes={pos}-{end}");
+                        let mut req = client.get(&url);
+                        for (k, v) in &headers {
+                            if let (Ok(name), Ok(val)) = (
+                                HeaderName::from_bytes(k.as_bytes()),
+                                HeaderValue::from_str(v),
+                            ) {
+                                req = req.header(name, val);
+                            }
+                        }
+                        match req.header(header::RANGE, range_hdr).send().await {
+                            Ok(r) if r.status().is_success() => {
+                                let cl = r
+                                    .headers()
+                                    .get(header::CONTENT_LENGTH)
+                                    .and_then(|v| v.to_str().ok())
+                                    .and_then(|s| s.parse::<u64>().ok())
+                                    .unwrap_or(end - pos + 1);
+                                if cl == 0 {
+                                    return None;
+                                }
+                                pos = pos.saturating_add(cl);
+                                active = Some(r.bytes_stream().boxed());
+                            }
+                            Ok(r) => {
+                                warn!("chunked upstream returned HTTP {} at byte {pos}", r.status().as_u16());
+                                return Some((
+                                    Err(reqwest::Error::from(r.error_for_status().unwrap_err())),
+                                    (None, total),
+                                ));
+                            }
+                            Err(err) => {
+                                warn!("chunked upstream error at byte {pos}: {err}");
+                                return Some((Err(err), (None, total)));
+                            }
+                        }
+                    }
+                }
+            },
+        );
+        Body::from_stream(chained)
+    } else {
+        Body::from_stream(resp.bytes_stream())
+    };
+
     builder
         .body(body)
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
@@ -499,7 +598,7 @@ mod tests {
 
     #[tokio::test]
     async fn cors_and_bounded_fallback_work_when_open_ended_range_is_403() {
-        let payload: Vec<u8> = (0..(700 * 1024)).map(|i| (i % 251) as u8).collect();
+        let payload: Vec<u8> = (0..(2500 * 1024)).map(|i| (i % 251) as u8).collect();
         let shared = Arc::new(payload.clone());
         let app = Router::new().route(
             "/chunked",
@@ -580,7 +679,7 @@ mod tests {
             Some("*")
         );
         let bytes = r.bytes().await.unwrap();
-        assert_eq!(bytes.len(), 512 * 1024);
-        assert_eq!(bytes.as_ref(), &payload[..(512 * 1024)]);
+        assert_eq!(bytes.len(), payload.len());
+        assert_eq!(bytes.as_ref(), payload.as_slice());
     }
 }

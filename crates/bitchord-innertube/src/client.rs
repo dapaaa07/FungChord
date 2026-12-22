@@ -258,30 +258,29 @@ impl InnerTubeClient {
     }
 
     /// Probes a googlevideo stream URL with a 2-byte Range request at byte 0
-    /// and — when the file is larger than ~1.06 MiB — a second 2-byte probe at
-    /// byte 1,048,576 (1 MiB) to catch YouTube's SABR preview cutoff (where
-    /// `ANDROID_VR` and bot-gated `ANDROID` streams answer HTTP 206 for the
-    /// first 1 MiB and HTTP 403 past it). Returns the failing HTTP status (or 0
-    /// on network error), or the 2xx status when both checks succeed.
+    /// and — when the file is larger than ~1.2 MiB — a second 2-byte probe near
+    /// the END of the file (`total - 1024`) to catch YouTube's ~1 MiB preview
+    /// cutoff (`ANDROID` / `ANDROID_VR` return HTTP 206 up to ~1.08 MiB and
+    /// HTTP 403 past it). Returns the failing HTTP status (or 0 on network
+    /// error), or the 2xx status when both checks succeed.
     pub async fn probe_stream_url(
         &self,
         url: &str,
         headers: &HashMap<String, String>,
     ) -> u16 {
-        const ONE_MIB: u64 = 1_048_576;
-        let send_range = |range: &'static str| {
+        let send_range = |range: String| {
             let mut req = self
                 .http
                 .get(url)
                 .header(reqwest::header::RANGE, range)
-                .timeout(std::time::Duration::from_secs(8));
+                .timeout(std::time::Duration::from_secs(6));
             for (key, value) in headers {
                 req = req.header(key.as_str(), value.as_str());
             }
             req.send()
         };
 
-        let first = match send_range("bytes=0-1").await {
+        let first = match send_range("bytes=0-1".to_string()).await {
             Ok(resp) => resp,
             Err(_) => return 0,
         };
@@ -297,13 +296,15 @@ impl InnerTubeClient {
             .and_then(|(_, n)| n.trim().parse::<u64>().ok());
         drop(first);
 
-        if total_len.is_some_and(|n| n > ONE_MIB + 65_536) {
-            let second_status = match send_range("bytes=1048576-1048577").await {
+        if let Some(total) = total_len.filter(|&n| n > 1_200_000) {
+            let tail_start = total.saturating_sub(1024);
+            let tail_range = format!("bytes={tail_start}-{}", tail_start + 1);
+            let tail_status = match send_range(tail_range).await {
                 Ok(resp) => resp.status().as_u16(),
                 Err(_) => 0,
             };
-            if !(200..300).contains(&second_status) {
-                return second_status;
+            if !(200..300).contains(&tail_status) {
+                return tail_status;
             }
         }
         first_status

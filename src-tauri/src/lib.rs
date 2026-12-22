@@ -2474,6 +2474,29 @@ async fn source_test_addon(
 }
 
 #[allow(clippy::too_many_arguments)]
+static LAST_GOOD_CLIENT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+fn profile_code(p: PlayerClientProfile) -> u8 {
+    match p {
+        PlayerClientProfile::Auto | PlayerClientProfile::VisionOs => 1,
+        PlayerClientProfile::Android => 2,
+        PlayerClientProfile::WebRemix => 3,
+        PlayerClientProfile::Ios => 4,
+        PlayerClientProfile::AndroidVr => 5,
+    }
+}
+
+fn code_to_profile(c: u8) -> Option<PlayerClientProfile> {
+    match c {
+        1 => Some(PlayerClientProfile::VisionOs),
+        2 => Some(PlayerClientProfile::Android),
+        3 => Some(PlayerClientProfile::WebRemix),
+        4 => Some(PlayerClientProfile::Ios),
+        5 => Some(PlayerClientProfile::AndroidVr),
+        _ => None,
+    }
+}
+
 #[tauri::command]
 async fn yt_resolve_and_proxy(
     app: AppHandle,
@@ -2704,7 +2727,13 @@ async fn yt_resolve_and_proxy(
     // - On Mobile or Guest, prefer VISIONOS / ANDROID_VR without hidden secondary BotGuard windows.
     let is_mobile = cfg!(any(target_os = "android", target_os = "ios"));
     let mut active_profile = if client_profile == PlayerClientProfile::Auto {
-        if cookie.is_some() && !is_mobile {
+        if let Some(last) = code_to_profile(LAST_GOOD_CLIENT.load(std::sync::atomic::Ordering::Relaxed)) {
+            if !is_mobile || last != PlayerClientProfile::WebRemix {
+                last
+            } else {
+                PlayerClientProfile::VisionOs
+            }
+        } else if cookie.is_some() && !is_mobile {
             PlayerClientProfile::WebRemix
         } else {
             PlayerClientProfile::VisionOs
@@ -2848,7 +2877,7 @@ async fn yt_resolve_and_proxy(
         let innertube = Arc::clone(&state.innertube);
         let candidates: Vec<(u64, String)> = ranked
             .iter()
-            .take(4)
+            .take(2)
             .filter_map(|f| f.direct_url.clone().map(|u| (f.itag, u)))
             .collect();
         let headers = headers.clone();
@@ -2877,11 +2906,11 @@ async fn yt_resolve_and_proxy(
     probe_log = log;
     if working_idx.is_none() && client_profile == PlayerClientProfile::Auto {
         for profile in [
+            PlayerClientProfile::VisionOs,
             PlayerClientProfile::Android,
             PlayerClientProfile::WebRemix,
             PlayerClientProfile::Ios,
             PlayerClientProfile::AndroidVr,
-            PlayerClientProfile::VisionOs,
         ] {
             if profile == active_profile {
                 continue;
@@ -2922,6 +2951,7 @@ async fn yt_resolve_and_proxy(
         }
     }
     if let Some(idx) = working_idx {
+        LAST_GOOD_CLIENT.store(profile_code(active_profile), std::sync::atomic::Ordering::Relaxed);
         if idx > 0 {
             let working = ranked_audio.remove(idx);
             ranked_audio.insert(0, working);

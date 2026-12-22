@@ -1845,13 +1845,14 @@ export function App() {
         } else {
           void audioSetFadeGain(1.0);
         }
-        const state = resolved.cachedFilePath
-          ? await audioPlayFile(
-              resolved.cachedFilePath,
-              finalTrack.title,
-              finalTrack.artist
-            )
-          : await (async () => {
+        const state =
+          resolved.cachedFilePath && !isAndroidRuntime()
+            ? await audioPlayFile(
+                resolved.cachedFilePath,
+                finalTrack.title,
+                finalTrack.artist
+              )
+            : await (async () => {
               const urls = [
                 resolved.proxiedAudioUrl!,
                 ...(resolved.proxiedAudioFallbackUrls ?? []),

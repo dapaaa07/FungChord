@@ -2542,7 +2542,8 @@ async fn yt_resolve_and_proxy(
     let track_title = title.as_deref().unwrap_or("").trim();
     let track_artist = artist.as_deref().unwrap_or("").trim();
 
-    if effective_cache_limit_mb > 0 {
+    let is_mobile_runtime = cfg!(any(target_os = "android", target_os = "ios"));
+    if effective_cache_limit_mb > 0 && !is_mobile_runtime {
         if let Some(cached_path) = find_cached_song_file(&video_id) {
             let ext = cached_path
                 .extension()

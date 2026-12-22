@@ -4945,35 +4945,37 @@ input[type="search"] {
   }
 
   .floating-dock-anchor {
-    bottom: calc(86px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(82px + env(safe-area-inset-bottom, 0px));
     left: 12px;
     right: 12px;
   }
 
   .floating-player-dock {
-    height: 64px;
-    border-radius: 18px;
-    background: #1c1c1e !important;
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
-    padding: 8px 14px 8px 10px;
+    height: 60px;
+    border-radius: 999px;
+    background: rgba(24, 24, 28, 0.68) !important;
+    backdrop-filter: blur(32px) saturate(1.85);
+    -webkit-backdrop-filter: blur(32px) saturate(1.85);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: 0 12px 34px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    padding: 6px 12px 6px 10px;
   }
 
   .dock-art-btn {
-    width: 48px;
-    height: 48px;
+    width: 44px;
+    height: 44px;
     border-radius: 10px;
   }
 
   .dock-title {
-    font-size: 15px;
+    font-size: 14.5px;
     font-weight: 600;
     color: #fff;
   }
 
   .dock-sub {
-    font-size: 13px;
-    color: #a1a1aa;
+    font-size: 12.5px;
+    color: rgba(255, 255, 255, 0.66);
   }
 
   .dock-controls .dock-icon-btn:first-child,
@@ -4984,40 +4986,289 @@ input[type="search"] {
   .dock-play-btn {
     background: transparent !important;
     color: #fff;
-    width: 44px;
-    height: 44px;
+    width: 40px;
+    height: 40px;
   }
 
   .dock-controls .dock-icon-btn {
     color: #fff;
-    width: 44px;
-    height: 44px;
+    width: 40px;
+    height: 40px;
   }
 
   .mobile-bottom-nav {
     left: 12px;
     right: 12px;
     bottom: calc(10px + env(safe-area-inset-bottom, 0px));
-    height: 68px;
-    padding: 6px;
-    border-radius: 34px;
-    background: #1c1c1e !important;
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    border-top: 1px solid rgba(255, 255, 255, 0.08);
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+    height: 64px;
+    padding: 5px;
+    border-radius: 999px;
+    background: rgba(24, 24, 28, 0.72) !important;
+    backdrop-filter: blur(32px) saturate(1.85);
+    -webkit-backdrop-filter: blur(32px) saturate(1.85);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: 0 12px 34px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.12);
   }
 
   .mobile-nav-btn {
-    border-radius: 28px;
-    color: #a1a1aa;
-    font-size: 11px;
+    border-radius: 999px;
+    color: rgba(255, 255, 255, 0.62);
+    font-size: 10.5px;
     font-weight: 500;
     height: 100%;
+    transition: background 160ms ease, color 160ms ease;
   }
 
   .mobile-nav-btn.active {
-    background: #3a3a3c;
+    background: rgba(255, 255, 255, 0.18);
     color: #fff;
+    font-weight: 600;
+  }
+
+  /* Avatar button (frosted circle matching BitChord 1.11.1) */
+  .mobile-avatar-btn {
+    width: 40px;
+    height: 40px;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+  }
+
+  .mobile-avatar-fallback {
+    line-height: 38px;
+    font-size: 15px;
+  }
+
+  /* Explore 2-col compact rounded color-strip cards */
+  .moods-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 12px;
+  }
+
+  .mood-tile {
+    height: 92px;
+    border-radius: 16px;
+    overflow: hidden;
+  }
+
+  .mood-tile-label {
+    font-size: 15px;
+    font-weight: 700;
+    top: 10px;
+    left: 12px;
+  }
+
+  /* Home New Albums & Find Your Mood cards */
+  .track-card {
+    width: 154px;
+  }
+
+  .track-card-art-wrap {
+    width: 154px;
+    height: 154px;
+    border-radius: 14px;
+    border: 1px solid rgba(255, 255, 255, 0.06);
+  }
+
+  .mood-square-card {
+    min-width: 154px;
+    height: 154px;
+    border-radius: 18px;
+  }
+
+  /* Library Listening Experience crimson hero card & grouped rows */
+  .library-heading,
+  .settings-heading {
+    font-size: 32px !important;
+    font-weight: 800;
+    letter-spacing: -0.03em;
+    color: #fff;
+  }
+
+  .stats-bento-grid {
+    display: flex !important;
+    gap: 12px;
+    overflow-x: auto;
+    margin: 0 -16px;
+    padding: 2px 16px 6px;
+    scrollbar-width: none;
+  }
+
+  .stats-bento-grid::-webkit-scrollbar {
+    display: none;
+  }
+
+  .stat-bento-card {
+    flex: 0 0 82vw;
+    max-width: 340px;
+    border-radius: 22px;
+    background: linear-gradient(145deg, #4b1218 0%, #1d1416 62%, #111113 100%) !important;
+    border: 1px solid rgba(255, 255, 255, 0.08) !important;
+    padding: 20px;
+  }
+
+  .stat-value {
+    font-size: 34px !important;
+    font-weight: 800;
+    color: #fff;
+  }
+
+  /* Search pill matching BitChord original */
+  .search-pill-box,
+  .settings-search-pill {
+    height: 46px;
+    border-radius: 999px;
+    background: #1c1c1e !important;
+    border: 1px solid rgba(255, 255, 255, 0.06) !important;
+    padding: 0 16px;
+  }
+
+  /* Settings iOS grouped cards & green switches */
+  .settings-page {
+    gap: 14px;
+  }
+
+  .settings-sub-header .icon-square-btn {
+    width: 40px;
+    height: 40px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+  }
+
+  .settings-section-label {
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    color: #8e8e93;
+    padding: 10px 14px 4px;
+  }
+
+  .settings-group-card,
+  .astra-card {
+    background: #141416 !important;
+    border: 1px solid rgba(255, 255, 255, 0.06) !important;
+    border-radius: 20px !important;
+  }
+
+  .settings-row {
+    padding: 14px 16px;
+    border-bottom: 0.5px solid rgba(255, 255, 255, 0.07);
+  }
+
+  .settings-row-title {
+    font-size: 15.5px;
+    font-weight: 500;
+    color: #fff;
+  }
+
+  .settings-row-sub {
+    font-size: 12.5px;
+    color: #8e8e93;
+  }
+
+  .settings-switch {
+    width: 50px;
+    height: 30px;
+    border-radius: 999px;
+    background: #39393d;
+  }
+
+  .settings-switch.on {
+    background: #34c759 !important;
+  }
+
+  .settings-switch::after {
+    width: 24px;
+    height: 24px;
+  }
+
+  /* Fullscreen Now Playing (edge-to-edge art blending into blur like BitChord 1.11.1) */
+  .fullscreen-overlay {
+    padding: 0;
+  }
+
+  .fullscreen-header {
+    padding: calc(10px + env(safe-area-inset-top, 0px)) 16px 6px;
+    justify-content: center;
+  }
+
+  .fullscreen-header-meta {
+    position: absolute;
+    right: 14px;
+    top: calc(10px + env(safe-area-inset-top, 0px));
+  }
+
+  .fullscreen-classic-grid {
+    padding: 8px 22px calc(24px + env(safe-area-inset-bottom, 0px));
+    gap: 18px;
+    align-content: start;
+  }
+
+  .fullscreen-left-stage {
+    width: 100%;
+    gap: 14px;
+  }
+
+  .fullscreen-art-frame,
+  .fullscreen-art-frame.large {
+    width: 100vw;
+    max-width: 100vw;
+    height: min(46vh, 100vw);
+    margin: -8px -22px 0;
+    border-radius: 0;
+    border: none;
+    box-shadow: none;
+    -webkit-mask-image: linear-gradient(to bottom, #000 66%, transparent 100%);
+    mask-image: linear-gradient(to bottom, #000 66%, transparent 100%);
+  }
+
+  .fullscreen-track-meta {
+    max-width: none;
+    text-align: left;
+  }
+
+  .fullscreen-track-meta h2 {
+    font-size: 22px;
+    font-weight: 700;
+    text-align: left;
+  }
+
+  .fullscreen-track-meta p {
+    font-size: 16px;
+    text-align: left;
+    color: rgba(255, 255, 255, 0.72);
+  }
+
+  .fullscreen-scrubber,
+  .fullscreen-scrubber.wide {
+    max-width: none;
+  }
+
+  .fullscreen-transport {
+    width: 100%;
+    justify-content: center;
+    gap: 32px;
+  }
+
+  .transport-btn {
+    width: 54px;
+    height: 54px;
+  }
+
+  .transport-btn.primary-round {
+    background: transparent !important;
+    color: #ffffff !important;
+    width: 64px;
+    height: 64px;
+  }
+
+  .fullscreen-volume-row {
+    max-width: none;
+    padding: 0 4px;
   }
 }
 

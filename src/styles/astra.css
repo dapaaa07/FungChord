@@ -5189,6 +5189,7 @@ input[type="search"] {
   /* Fullscreen Now Playing (edge-to-edge art blending into blur like BitChord 1.11.1) */
   .fullscreen-overlay {
     padding: 0;
+    z-index: 920 !important;
   }
 
   .fullscreen-header {
